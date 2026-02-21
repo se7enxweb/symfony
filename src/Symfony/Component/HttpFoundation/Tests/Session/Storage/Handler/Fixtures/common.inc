@@ -93,7 +93,7 @@ class TestSessionHandler extends AbstractSessionHandler
     {
         echo __FUNCTION__, "\n";
 
-        return true;
+        return parent::updateTimestamp($sessionId, $data);
     }
 
     /**
