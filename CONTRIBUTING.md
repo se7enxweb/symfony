@@ -1,24 +1,17 @@
-Contributing
-------------
+Contributing to 7x Synergy
+==========================
 
-Symfony is an open source, community-driven project.
+7x Synergy is the PHP Framework maintained by 7x to continue the tradition of excellence. It is an open source
+fork of Symfony, and contributions are welcome.
 
-If you'd like to contribute, please read the following documents:
+* Open pull requests against the lowest maintained branch the change applies to (`3.4`, `5.4`, ...).
+* Keep the `Symfony\` namespaces and the public API unchanged: Synergy is a drop-in replacement, so a change must
+  not break an application written for the matching Symfony version.
+* Add or port a test for every fix. Security fixes backported from upstream Symfony carry upstream's tests where
+  they apply.
+* Write commit messages as `Added: ...`, `Updated: ...`, `Fixed: ...`, `Removed: ...` or `Renamed: ...`
+  followed by one sentence.
+* Do not report security issues in a pull request or issue; see [SECURITY.md](.github/SECURITY.md).
 
-* [Reporting a Bug][1]
-* [Submitting a Patch][2]
-* [Symfony Core Team][3]
-* [Security Issues][4]
-* [Running Symfony Tests][5]
-* [Our Backwards Compatibility Promise][6]
-* [Coding Standards][7]
-* [Conventions][8]
-
-[1]: https://symfony.com/doc/current/contributing/code/bugs.html
-[2]: https://symfony.com/doc/current/contributing/code/patches.html
-[3]: https://symfony.com/doc/current/contributing/code/core_team.html
-[4]: https://symfony.com/doc/current/contributing/code/security.html
-[5]: https://symfony.com/doc/current/contributing/code/tests.html
-[6]: https://symfony.com/doc/current/contributing/code/bc.html
-[7]: https://symfony.com/doc/current/contributing/code/standards.html
-[8]: https://symfony.com/doc/current/contributing/code/conventions.html
+The upstream Symfony contributing documentation still describes the coding standards and conventions this code
+follows: https://symfony.com/doc/current/contributing/index.html
