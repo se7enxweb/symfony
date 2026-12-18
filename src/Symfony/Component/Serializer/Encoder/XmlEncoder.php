@@ -82,6 +82,10 @@ class XmlEncoder extends SerializerAwareEncoder implements EncoderInterface, Dec
             throw new NotEncodableValueException('Invalid XML data, it can not be empty.');
         }
 
+        if (self::hasDocumentType($data)) {
+            throw new NotEncodableValueException('Document types are not allowed.');
+        }
+
         $internalErrors = libxml_use_internal_errors(true);
         if (\LIBXML_VERSION < 20900) {
             $disableEntities = libxml_disable_entity_loader(true);
@@ -536,6 +540,58 @@ class XmlEncoder extends SerializerAwareEncoder implements EncoderInterface, Dec
         return isset($context['xml_type_cast_attributes'])
             ? (bool) $context['xml_type_cast_attributes']
             : true;
+    }
+
+    /**
+     * Tells whether libxml could parse a document type in the document, since it processes its internal subset before it can be refused.
+     *
+     * @param string $data
+     *
+     * @return bool
+     */
+    private static function hasDocumentType($data)
+    {
+        // in UTF-16 and UCS-4, ASCII characters become single bytes once NUL bytes are removed, and some decoders skip byte order marks anywhere
+        $text = ($wide = false !== strpos($data, "\0")) ? str_replace(["\0", "\xFE", "\xFF"], '', $data) : $data;
+        $text = preg_replace('/^(?:\xEF\xBB\xBF|\xFE\xFF|\xFF\xFE)/', '', $text);
+
+        if (!preg_match('/^[ \t\r\n]*+</', $text)) {
+            return 0 === strpos($text, "\x4C\x6F\xA7\x94"); // EBCDIC
+        }
+
+        $offset = 0;
+        $factor = 1;
+        $encoding = '';
+        if (preg_match('/^<\?xml[ \t\r\n]/', $text)) {
+            // libxml also reads the encoding of declarations that it reports as malformed
+            if (!preg_match('/^<\?xml[ \t\r\n]++version[ \t\r\n]*+=[ \t\r\n]*+(["\'])1\.\d++\1(?:[ \t\r\n]++encoding[ \t\r\n]*+=[ \t\r\n]*+(["\'])([A-Za-z][A-Za-z0-9._-]*+)\2)?(?:[ \t\r\n]*+standalone[ \t\r\n]*+=[ \t\r\n]*+(["\'])(?:yes|no)\4)?[ \t\r\n]*+\?>/', $text, $m)) {
+                return true;
+            }
+            $offset = \strlen($m[0]);
+            $encoding = isset($m[3]) ? $m[3] : '';
+
+            if ('' !== $encoding && !preg_match('/^(?:utf-?(?:8|16(?:[bl]e)?)|(?:us-)?ascii|iso-8859-\d++|windows-125\d)$/i', $encoding)) {
+                // libxml reads what follows the declaration with the declared encoding
+                if ($wide || !\function_exists('iconv') || false === $decoded = @iconv($encoding, 'UTF-8', $text)) {
+                    return true;
+                }
+                $text .= "\n".$decoded;
+                $wide = true;
+            }
+
+            if (!preg_match('/^(?:utf-?8|(?:us-)?ascii)?$/i', $encoding)) {
+                // libxml applies its limits to the decoded content, where a byte of the document can take three
+                $factor = 3;
+            }
+        }
+
+        if (false === strpos($text, '<!DOCTYPE')) {
+            return false;
+        }
+
+        // a document type can only follow the XML declaration, comments, processing instructions and white space;
+        // libxml gives up the ones that exceed its limits and reads their content as markup, hence the limit on their length
+        return $wide || !preg_match('/\G(?:[ \t\r\n]++|<!--(?:[^-\0-\x08\x0B\x0C\x0E-\x1F]++|-[^-\0-\x08\x0B\x0C\x0E-\x1F])*+-->|<\?(?![xX][mM][lL][ \t\r\n?])[A-Za-z_:\x80-\xFF][\w.:\x80-\xFF-]*+(?:[ \t\r\n](?:[^?\0-\x08\x0B\x0C\x0E-\x1F]++|\?(?!>))*+)?\?>)*+<[A-Za-z_:\x80-\xFF]/', $text, $m, 0, $offset) || 50000 < $factor * \strlen($m[0]);
     }
 
     /**
