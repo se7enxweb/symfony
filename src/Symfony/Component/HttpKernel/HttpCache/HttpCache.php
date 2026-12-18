@@ -209,7 +209,10 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
 
         $response->prepare($request);
 
-        $response->isNotModified($request);
+        // only the response to the client is turned into a 304; a fragment must keep its body for the page it is included in
+        if (HttpKernelInterface::MASTER_REQUEST === $type) {
+            $response->isNotModified($request);
+        }
 
         return $response;
     }
