@@ -173,8 +173,8 @@ class SecurityExtensionTest extends TestCase
                 'second' => ['id' => 'bar'],
             ],
             'firewalls' => [
-                'customers' => ['pattern' => '^/shop', 'provider' => 'first', 'form_login' => null, 'remember_me' => ['secret' => 'TheSecret'], 'logout_on_user_change' => true],
-                'admin' => ['pattern' => '^/admin', 'provider' => 'second', 'form_login' => null, 'remember_me' => ['secret' => 'TheSecret', 'token_provider' => 'token_provider_id'], 'logout_on_user_change' => true],
+                'customers' => ['pattern' => '^/shop', 'provider' => 'first', 'form_login' => ['login_path' => '/shop/login', 'check_path' => '/shop/login_check'], 'remember_me' => ['secret' => 'TheSecret'], 'logout_on_user_change' => true],
+                'admin' => ['pattern' => '^/admin', 'provider' => 'second', 'form_login' => ['login_path' => '/admin/login', 'check_path' => '/admin/login_check'], 'remember_me' => ['secret' => 'TheSecret', 'token_provider' => 'token_provider_id'], 'logout_on_user_change' => true],
             ],
         ]);
 
