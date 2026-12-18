@@ -57,7 +57,7 @@ export SYMFONY_DEPRECATIONS_HELPER=disabled
 
 junit="$work/junit-${component//\//-}.xml"
 status=0
-"$bridge_dir/vendor/bin/simple-phpunit" --colors=never --exclude-group tty,benchmark,intl-data,integration,transient --log-junit "$junit" || status=$?
+"$bridge_dir/vendor/bin/simple-phpunit" --colors=never --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group integration --exclude-group transient --log-junit "$junit" || status=$?
 if [ "$status" -eq 0 ]; then
     exit 0
 fi
