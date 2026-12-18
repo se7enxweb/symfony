@@ -1,8 +1,8 @@
 {
-    "name": "symfony/symfony",
+    "name": "se7enxweb/synergy",
     "type": "library",
-    "description": "The Symfony PHP framework",
-    "keywords": ["framework"],
+    "description": "7x Synergy: the PHP framework maintained by 7x to continue the tradition of excellence. Drop-in for Symfony, same Symfony\\ namespaces.",
+    "keywords": ["framework", "synergy", "7x"],
     "homepage": "http://symfony.com",
     "license": "MIT",
     "authors": [
@@ -21,6 +21,8 @@
         "twig/twig": ">=1.9.1,<2.0-dev"
     },
     "replace": {
+        "se7enxweb/symfony": "self.version",
+        "symfony/symfony": "self.version",
         "symfony/doctrine-bridge": "self.version",
         "symfony/monolog-bridge": "self.version",
         "symfony/propel1-bridge": "self.version",
