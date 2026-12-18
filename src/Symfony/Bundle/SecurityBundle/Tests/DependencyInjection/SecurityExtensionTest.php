@@ -164,6 +164,43 @@ class SecurityExtensionTest extends TestCase
         $this->assertSame('security.authentication.session_strategy_noop', (string) $container->getAlias('security.authentication.session_strategy.api'));
     }
 
+    public function testRememberMeIsBoundToTheUserProvidersOfItsFirewallWhenThereAreSeveral()
+    {
+        $container = $this->getRawContainer();
+        $container->loadFromExtension('security', [
+            'providers' => [
+                'first' => ['id' => 'foo'],
+                'second' => ['id' => 'bar'],
+            ],
+            'firewalls' => [
+                'customers' => ['pattern' => '^/shop', 'provider' => 'first', 'form_login' => null, 'remember_me' => ['secret' => 'TheSecret'], 'logout_on_user_change' => true],
+                'admin' => ['pattern' => '^/admin', 'provider' => 'second', 'form_login' => null, 'remember_me' => ['secret' => 'TheSecret', 'token_provider' => 'token_provider_id'], 'logout_on_user_change' => true],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertSame('foo', $container->getDefinition('security.authentication.rememberme.services.simplehash.customers')->getArgument('$realm'));
+        $this->assertSame('bar', $container->getDefinition('security.authentication.rememberme.services.persistent.admin')->getArgument('$realm'));
+    }
+
+    public function testRememberMeIsNotBoundToARealmWithASingleUserProvider()
+    {
+        $container = $this->getRawContainer();
+        $container->loadFromExtension('security', [
+            'providers' => [
+                'first' => ['id' => 'foo'],
+            ],
+            'firewalls' => [
+                'main' => ['pattern' => '^/', 'form_login' => null, 'remember_me' => ['secret' => 'TheSecret'], 'logout_on_user_change' => true],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertArrayNotHasKey('$realm', $container->getDefinition('security.authentication.rememberme.services.simplehash.main')->getArguments());
+    }
+
     public function testGuardHandlerIsPassedTheUserCheckersOfTheFirewalls()
     {
         $container = $this->getRawContainer();
