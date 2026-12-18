@@ -155,7 +155,24 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                         return null;
                     }
 
-                    $url = $token[1].$mergedParams[$token[3]].$url;
+                    // browsers resolve "." and ".." path segments even when they are percent-encoded
+                    $value = (string) $mergedParams[$token[3]];
+                    $nextSegment = explode('/', $url, 2);
+                    if (false !== strpbrk($value, './') && preg_match('#(?:^|/)\.\.?(?:/|$)#D', $token[1].$value.$nextSegment[0])) {
+                        $dotMessage = 'Parameter "{parameter}" for route "{route}" must not add "." or ".." segments to the path ("{given}" given) to generate a corresponding URL.';
+
+                        if ($this->strictRequirements) {
+                            throw new InvalidParameterException(strtr($dotMessage, ['{parameter}' => $token[3], '{route}' => $name, '{given}' => $mergedParams[$token[3]]]));
+                        }
+
+                        if ($this->logger) {
+                            $this->logger->error($dotMessage, ['parameter' => $token[3], 'route' => $name, 'given' => $mergedParams[$token[3]]]);
+                        }
+
+                        return null;
+                    }
+
+                    $url = $token[1].$value.$url;
                     $optional = false;
                 }
             } else {
@@ -248,6 +265,11 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
             $url = self::getRelativePath($this->context->getPathInfo(), $url);
         } else {
             $url = $schemeAuthority.$this->context->getBaseUrl().$url;
+
+            // without scheme and host, a URL that starts with "//" would point to another host
+            if ('' === $schemeAuthority && 0 === strpos($url, '//')) {
+                $url = '/%2F'.substr($url, 2);
+            }
         }
 
         // add a query string if needed
