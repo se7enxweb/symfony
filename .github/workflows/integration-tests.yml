@@ -1,7 +1,7 @@
 name: Integration
 
 on:
-  push:
+  push: { branches: [ '*.*' ] }
   pull_request:
 
 defaults:
@@ -19,7 +19,7 @@ jobs:
 
   tests:
     name: Integration
-    runs-on: Ubuntu-20.04
+    runs-on: ubuntu-24.04
 
     strategy:
       matrix:
@@ -34,7 +34,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: 'password'
       ldap:
-        image: bitnami/openldap
+        image: bitnamilegacy/openldap
         ports:
           - 3389:3389
         env:
@@ -74,7 +74,7 @@ jobs:
         env:
           STANDALONE: 1
       redis-sentinel:
-        image: bitnami/redis-sentinel:6.2.8
+        image: bitnamilegacy/redis-sentinel:6.2.8
         ports:
           - 26379:26379
         env:
@@ -108,7 +108,7 @@ jobs:
       zookeeper:
         image: zookeeper
       kafka:
-        image: bitnami/kafka:3.7
+        image: bitnamilegacy/kafka:3.7
         ports:
           - 9092:9092
         env:
@@ -138,7 +138,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -150,7 +150,7 @@ jobs:
         run: |
           echo "::group::apt-get update"
           sudo wget -O - https://packages.couchbase.com/clients/c/repos/deb/couchbase.key | sudo apt-key add -
-          echo "deb https://packages.couchbase.com/clients/c/repos/deb/ubuntu2004 focal focal/main" | sudo tee /etc/apt/sources.list.d/couchbase.list
+          echo "deb https://packages.couchbase.com/clients/c/repos/deb/ubuntu2404 noble noble/main" | sudo tee /etc/apt/sources.list.d/couchbase.list
           sudo apt-get update
           echo "::endgroup::"
 
@@ -188,7 +188,7 @@ jobs:
           php -i
 
       - name: Load fixtures
-        uses: docker://bitnami/openldap
+        uses: docker://bitnamilegacy/openldap
         with:
           entrypoint: /bin/bash
           args: -c "(/opt/bitnami/openldap/bin/ldapwhoami -H ldap://ldap:3389 -D cn=admin,dc=symfony,dc=com -w symfony||sleep 5) && /opt/bitnami/openldap/bin/ldapadd -H ldap://ldap:3389 -D cn=admin,dc=symfony,dc=com -w symfony -f src/Symfony/Component/Ldap/Tests/Fixtures/data/fixtures.ldif && /opt/bitnami/openldap/bin/ldapdelete -H ldap://ldap:3389 -D cn=admin,dc=symfony,dc=com -w symfony cn=a,ou=users,dc=symfony,dc=com"
@@ -242,7 +242,7 @@ jobs:
       #  if: matrix.php == '8.0'
       #  run: |
       #    [ -d .phpunit ] && mv .phpunit .phpunit.bak
-      #    wget -q https://github.com/symfony/binary-utils/releases/download/v0.1/vulcain_0.1.3_Linux_x86_64.tar.gz -O - | tar xz && mv vulcain /usr/local/bin
+      #    wget -q https://github.com/symfony-tools/binary-utils/releases/download/v0.1/vulcain_0.1.3_Linux_x86_64.tar.gz -O - | tar xz && mv vulcain /usr/local/bin
       #    docker run --rm -e COMPOSER_ROOT_VERSION -v $(pwd):/app -v $(which composer):/usr/local/bin/composer -v $(which vulcain):/usr/local/bin/vulcain -w /app php:8.0-alpine ./phpunit src/Symfony/Component/HttpClient/Tests/CurlHttpClientTest.php --filter testHttp2Push
       #    sudo rm -rf .phpunit
       #    [ -d .phpunit.bak ] && mv .phpunit.bak .phpunit

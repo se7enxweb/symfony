@@ -74,11 +74,14 @@ class LdapUserProvider implements UserProviderInterface, PasswordUpgraderInterfa
 
     public function loadUserByIdentifier(string $identifier): UserInterface
     {
+        $rawIdentifier = $identifier;
+
         try {
             $this->ldap->bind($this->searchDn, $this->searchPassword);
             $identifier = $this->ldap->escape($identifier, '', LdapInterface::ESCAPE_FILTER);
             $query = str_replace(['{username}', '{user_identifier}'], $identifier, $this->defaultSearch);
-            $search = $this->ldap->query($this->baseDn, $query, ['filter' => 0 == \count($this->extraFields) ? '*' : $this->extraFields]);
+            $attributes = 0 == \count($this->extraFields) ? '*' : array_values(array_unique(array_merge(array_filter([$this->uidKey, $this->passwordAttribute]), $this->extraFields)));
+            $search = $this->ldap->query($this->baseDn, $query, ['filter' => $attributes]);
         } catch (ConnectionException $e) {
             $e = new UserNotFoundException(sprintf('User "%s" not found.', $identifier), 0, $e);
             $e->setUserIdentifier($identifier);
@@ -104,15 +107,22 @@ class LdapUserProvider implements UserProviderInterface, PasswordUpgraderInterfa
         }
 
         $entry = $entries[0];
+        $uids = $entry->getAttribute($this->uidKey, false) ?? [];
 
-        try {
-            if (null !== $this->uidKey) {
-                $identifier = $this->getAttributeValue($entry, $this->uidKey);
-            }
-        } catch (InvalidArgumentException $e) {
+        if (1 < \count($uids)) {
+            $uids = array_filter($uids, static function ($uid) use ($rawIdentifier) {
+                return 0 === strcasecmp($uid, $rawIdentifier);
+            });
         }
 
-        return $this->loadUser($identifier, $entry);
+        if (1 !== \count($uids)) {
+            $e = new UserNotFoundException(sprintf('User "%s" has no matching "%s" attribute.', $identifier, $this->uidKey));
+            $e->setUserIdentifier($identifier);
+
+            throw $e;
+        }
+
+        return $this->loadUser(reset($uids), $entry);
     }
 
     /**

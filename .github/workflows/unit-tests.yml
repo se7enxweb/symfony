@@ -1,7 +1,7 @@
 name: Unit Tests
 
 on:
-  push:
+  push: { branches: [ '*.*' ] }
   pull_request:
 
 defaults:
@@ -38,11 +38,11 @@ jobs:
             #mode: experimental
       fail-fast: false
 
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 2
 
@@ -68,7 +68,7 @@ jobs:
           echo COLUMNS=120 >> $GITHUB_ENV
           echo PHPUNIT="$(pwd)/phpunit --exclude-group tty,benchmark,intl-data,integration" >> $GITHUB_ENV
           echo COMPOSER_UP='composer update --no-progress --ansi'$([[ "${{ matrix.mode }}" != low-deps ]] && echo ' --ignore-platform-req=php+') >> $GITHUB_ENV
-          echo SYMFONY_DEPRECATIONS_HELPER="baselineFile=$(pwd)/.github/deprecations-baseline.json" >> $GITHUB_ENV
+          echo SYMFONY_DEPRECATIONS_HELPER="baselineFile=$(pwd)/.github/deprecations-baseline.json&max[self]=0" >> $GITHUB_ENV
 
           SYMFONY_VERSIONS=$(git ls-remote -q --heads | cut -f2 | grep -o '/[1-9][0-9]*\.[0-9].*' | sort -V)
           SYMFONY_VERSION=$(grep ' VERSION = ' src/Symfony/Component/HttpKernel/Kernel.php | cut -d "'" -f2 | cut -d '.' -f 1-2)
@@ -193,30 +193,8 @@ jobs:
           # matrix.mode = high-deps
           echo "$COMPONENTS" | xargs -n1 | parallel -j +3 "_run_tests {} 'cd {} && $COMPOSER_UP && $PHPUNIT$LEGACY'" || X=1
 
-          # get a list of the patched components (relies on .github/build-packages.php being called in the previous step)
           (cd src/Symfony/Component/HttpFoundation; mv composer.bak composer.json)
           (cd src/Symfony/Component/Lock; mv composer.bak composer.json)
-          PATCHED_COMPONENTS=$(git diff --name-only src/ | grep composer.json || true)
-
-          # for 5.4 LTS, checkout and test previous major with the patched components (only for patched components)
-          if [[ $PATCHED_COMPONENTS && $SYMFONY_VERSION = 5.4 ]]; then
-              export FLIP='^'
-              SYMFONY_VERSION=$(echo $SYMFONY_VERSION | awk '{print $1 - 1}')
-              echo -e "\\n\\e[33;1mChecking out Symfony $SYMFONY_VERSION and running tests with patched components as deps\\e[0m"
-              export COMPOSER_ROOT_VERSION=$SYMFONY_VERSION.x-dev
-              export SYMFONY_REQUIRE=">=$SYMFONY_VERSION"
-              git fetch --depth=2 origin $SYMFONY_VERSION
-              git checkout -m FETCH_HEAD
-              PATCHED_COMPONENTS=$(echo "$PATCHED_COMPONENTS" | xargs dirname | xargs -n1 -I{} bash -c "[ -e '{}/phpunit.xml.dist' ] && echo '{}'" | sort || true)
-              (cd src/Symfony/Component/HttpFoundation; composer require --dev --no-update mongodb/mongodb)
-              (cd src/Symfony/Component/Lock; composer require --dev --no-update mongodb/mongodb)
-              if [[ $PATCHED_COMPONENTS ]]; then
-                echo "::group::install phpunit"
-                ./phpunit install
-                echo "::endgroup::"
-                echo "$PATCHED_COMPONENTS" | parallel -j +3 "_run_tests {} 'cd {} && rm composer.lock vendor/ -Rf && $COMPOSER_UP && $PHPUNIT$LEGACY'" || X=1
-              fi
-          fi
 
           [[ ! $X ]] || (exit 1)
 
@@ -230,7 +208,7 @@ jobs:
         run: |
           mkdir build
           cd build
-          wget -q https://github.com/symfony/binary-utils/releases/download/v0.1/php-7.2.5-pcntl-sigchild.tar.bz2
+          wget -q https://github.com/symfony-tools/binary-utils/releases/download/v0.1/php-7.2.5-pcntl-sigchild.tar.bz2
           tar -xjf php-7.2.5-pcntl-sigchild.tar.bz2
           cd ..
 

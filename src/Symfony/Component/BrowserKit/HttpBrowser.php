@@ -47,11 +47,18 @@ class HttpBrowser extends AbstractBrowser
         $headers = $this->getHeaders($request);
         [$body, $extraHeaders] = $this->getBodyAndExtraHeaders($request, $headers);
 
-        $response = $this->client->request($request->getMethod(), $request->getUri(), [
+        $options = [
             'headers' => array_merge($headers, $extraHeaders),
             'body' => $body,
             'max_redirects' => 0,
-        ]);
+        ];
+
+        if ($this->isCrossOriginRedirect()) {
+            // The client drops its default credentials on such redirects when it follows them itself
+            $options['extra']['skip_default_credentials'] = true;
+        }
+
+        $response = $this->client->request($request->getMethod(), $request->getUri(), $options);
 
         return new Response($response->getContent(false), $response->getStatusCode(), $response->getHeaders(false));
     }
@@ -117,6 +124,9 @@ class HttpBrowser extends AbstractBrowser
                 // CONTENT_* are not prefixed with HTTP_
                 $headers[$key] = $value;
             }
+        }
+        if ($this->isCrossOriginRedirect()) {
+            unset($headers['authorization'], $headers['cookie']);
         }
         $cookies = [];
         foreach ($this->getCookieJar()->allRawValues($request->getUri()) as $name => $value) {

@@ -39,6 +39,7 @@ final class Dotenv
     private $debugKey;
     private $prodEnvs = ['prod'];
     private $usePutenv = false;
+    private static $checkedVars = [];
 
     /**
      * @param string $envKey
@@ -158,7 +159,8 @@ final class Dotenv
             $this->loadEnv($path, $k, $defaultEnv, $testEnvs, $overrideExistingVars);
         }
 
-        $_SERVER += $_ENV;
+        // HTTP_* vars in $_SERVER are request headers
+        $_SERVER += array_filter($_ENV, static function ($name) { return 0 !== strpos($name, 'HTTP_'); }, \ARRAY_FILTER_USE_KEY);
 
         $k = $this->debugKey;
         $debug = $_SERVER[$k] ?? !\in_array($_SERVER[$this->envKey], $this->prodEnvs, true);
@@ -188,16 +190,16 @@ final class Dotenv
     public function populate(array $values, bool $overrideExistingVars = false): void
     {
         $updateLoadedVars = false;
-        $loadedVars = array_flip(explode(',', $_SERVER['SYMFONY_DOTENV_VARS'] ?? $_ENV['SYMFONY_DOTENV_VARS'] ?? ''));
+        $loadedVars = self::getLoadedVars();
 
         foreach ($values as $name => $value) {
             $notHttpName = 0 !== strpos($name, 'HTTP_');
-            if (isset($_SERVER[$name]) && $notHttpName && !isset($_ENV[$name])) {
-                $_ENV[$name] = $_SERVER[$name];
+            if (null !== $externalValue = $this->getExternalValue($name, $loadedVars)) {
+                $_ENV[$name] = $externalValue;
             }
 
             // don't check existence with getenv() because of thread safety issues
-            if (!isset($loadedVars[$name]) && !$overrideExistingVars && isset($_ENV[$name])) {
+            if (!isset($loadedVars[$name]) && !$overrideExistingVars && null !== $externalValue) {
                 continue;
             }
 
@@ -208,6 +210,8 @@ final class Dotenv
             $_ENV[$name] = $value;
             if ($notHttpName) {
                 $_SERVER[$name] = $value;
+            } else {
+                self::$checkedVars[$name] = true;
             }
 
             if (!isset($loadedVars[$name])) {
@@ -274,6 +278,16 @@ final class Dotenv
         }
     }
 
+    /**
+     * Returns the names of the vars whose value in $_ENV doesn't come from a request header.
+     *
+     * @return list<string>
+     */
+    public static function getCheckedVars(): array
+    {
+        return array_keys(self::$checkedVars);
+    }
+
     private function lexVarname(): string
     {
         // var name + optional export
@@ -315,8 +329,7 @@ final class Dotenv
             throw $this->createFormatException('Whitespace are not supported before the value');
         }
 
-        $loadedVars = array_flip(explode(',', $_SERVER['SYMFONY_DOTENV_VARS'] ?? ($_ENV['SYMFONY_DOTENV_VARS'] ?? '')));
-        unset($loadedVars['']);
+        $loadedVars = self::getLoadedVars();
         $v = '';
 
         do {
@@ -466,7 +479,7 @@ final class Dotenv
 
             $env = [];
             foreach ($this->values as $name => $value) {
-                if (isset($loadedVars[$name]) || (!isset($_ENV[$name]) && !(isset($_SERVER[$name]) && 0 !== strpos($name, 'HTTP_')))) {
+                if (isset($loadedVars[$name]) || null === $this->getExternalValue($name, $loadedVars)) {
                     $env[$name] = $value;
                 }
             }
@@ -517,14 +530,12 @@ final class Dotenv
             $name = $matches['name'];
             if (isset($loadedVars[$name]) && isset($this->values[$name])) {
                 $value = $this->values[$name];
-            } elseif (isset($_ENV[$name])) {
-                $value = $_ENV[$name];
-            } elseif (isset($_SERVER[$name]) && 0 !== strpos($name, 'HTTP_')) {
-                $value = $_SERVER[$name];
+            } elseif (null !== $externalValue = $this->getExternalValue($name, $loadedVars)) {
+                $value = $externalValue;
             } elseif (isset($this->values[$name])) {
                 $value = $this->values[$name];
             } else {
-                $value = (string) getenv($name);
+                $value = (string) getenv($name, 0 === strpos($name, 'HTTP_'));
             }
 
             if ('' === $value && isset($matches['default_value']) && '' !== $matches['default_value']) {
@@ -559,6 +570,51 @@ final class Dotenv
     private function createFormatException(string $message): FormatException
     {
         return new FormatException($message, new FormatExceptionContext($this->data, $this->path, $this->lineno, $this->cursor));
+    }
+
+    /**
+     * Returns the value that a var already has in the environment, or null when it has none.
+     *
+     * Web servers pass request headers as HTTP_* vars, which some SAPIs also expose in $_ENV and getenv():
+     * for these names, only the env of the process and the values loaded by Dotenv are read.
+     */
+    private function getExternalValue(string $name, array $loadedVars)
+    {
+        if (0 !== strpos($name, 'HTTP_')) {
+            return $_ENV[$name] ?? $_SERVER[$name] ?? null;
+        }
+
+        if (isset($loadedVars[$name])) {
+            return $_ENV[$name] ?? null;
+        }
+
+        return false !== ($value = getenv($name, true)) ? $value : null;
+    }
+
+    /**
+     * Returns the names listed in SYMFONY_DOTENV_VARS.
+     *
+     * This list can come from the env of the process, and $_ENV can contain request headers.
+     * Until Dotenv defines them, the HTTP_* vars of the list get their value from the env of the process.
+     */
+    private static function getLoadedVars(): array
+    {
+        $loadedVars = array_flip(explode(',', $_SERVER['SYMFONY_DOTENV_VARS'] ?? $_ENV['SYMFONY_DOTENV_VARS'] ?? ''));
+        unset($loadedVars['']);
+
+        foreach (array_diff_key($loadedVars, self::$checkedVars) as $name => $_) {
+            self::$checkedVars[$name] = true;
+
+            if (0 === strpos($name, 'HTTP_')) {
+                if (false !== $value = getenv($name, true)) {
+                    $_ENV[$name] = $value;
+                } else {
+                    unset($_ENV[$name]);
+                }
+            }
+        }
+
+        return $loadedVars;
     }
 
     private function doLoad(bool $overrideExistingVars, array $paths): void

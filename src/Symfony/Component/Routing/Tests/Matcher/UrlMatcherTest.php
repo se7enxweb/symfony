@@ -22,6 +22,17 @@ use Symfony\Component\Routing\RouteCollection;
 
 class UrlMatcherTest extends TestCase
 {
+    public function testZero()
+    {
+        $coll = new RouteCollection();
+        $coll->add('index', new Route('/'));
+
+        $matcher = $this->getUrlMatcher($coll);
+
+        $this->expectException(ResourceNotFoundException::class);
+        $matcher->match('0');
+    }
+
     public function testNoMethodSoAllowed()
     {
         $coll = new RouteCollection();
@@ -155,6 +166,35 @@ class UrlMatcherTest extends TestCase
         $this->assertEquals(['_route' => 'bar', 'foo' => 'foo', 'bar' => 'bar'], $matcher->match('/'));
         $this->assertEquals(['_route' => 'bar', 'foo' => 'a', 'bar' => 'bar'], $matcher->match('/a'));
         $this->assertEquals(['_route' => 'bar', 'foo' => 'a', 'bar' => 'b'], $matcher->match('/a/b'));
+
+        $collection = new RouteCollection();
+        $collection->add('bar', new Route('/{foo}/{bar}/{baz}', ['foo' => 'foo', 'bar' => 'bar', 'baz' => 'baz'], []));
+        $matcher = $this->getUrlMatcher($collection);
+        $this->assertEquals(['_route' => 'bar', 'foo' => 'foo', 'bar' => 'bar', 'baz' => 'baz'], $matcher->match('/'));
+        $this->assertEquals(['_route' => 'bar', 'foo' => 'a', 'bar' => 'bar', 'baz' => 'baz'], $matcher->match('/a'));
+        $this->assertEquals(['_route' => 'bar', 'foo' => 'a', 'bar' => 'b', 'baz' => 'baz'], $matcher->match('/a/b'));
+        $this->assertEquals(['_route' => 'bar', 'foo' => 'a', 'bar' => 'b', 'baz' => 'c'], $matcher->match('/a/b/c'));
+    }
+
+    /**
+     * @dataProvider providePathsSkippingTheFirstOptionalVariable
+     */
+    public function testRouteWithOnlyOptionalVariablesCannotSkipTheFirstOne(string $path, array $defaults, string $pathinfo)
+    {
+        $collection = new RouteCollection();
+        $collection->add('bar', new Route($path, $defaults, ['foo' => 'a|foo']));
+        $matcher = $this->getUrlMatcher($collection);
+
+        $this->expectException(ResourceNotFoundException::class);
+        $matcher->match($pathinfo);
+    }
+
+    public function providePathsSkippingTheFirstOptionalVariable()
+    {
+        yield ['/{foo}/{bar}', ['foo' => 'foo', 'bar' => 'bar'], '//b'];
+        yield ['/{foo}/{bar}/{baz}', ['foo' => 'foo', 'bar' => 'bar', 'baz' => 'baz'], '//b'];
+        yield ['/{foo}/{bar}/{baz}', ['foo' => 'foo', 'bar' => 'bar', 'baz' => 'baz'], '//b/c'];
+        yield ['/{foo}.{_format}', ['foo' => 'foo', '_format' => 'html'], '/.json'];
     }
 
     public function testMatchWithPrefixes()
@@ -205,6 +245,20 @@ class UrlMatcherTest extends TestCase
         $collection->add('index', new Route('/index.{!_format}', ['_format' => 'xml']));
 
         $this->getUrlMatcher($collection)->match('/index');
+    }
+
+    public function testLocalizedRouteWithImportantLocaleOnlyMatchesItsLocale()
+    {
+        $collection = new RouteCollection();
+        $collection->add('admin.en', new Route('/{!_locale}/admin', ['_locale' => 'en', '_canonical_route' => 'admin'], ['_locale' => 'en']));
+        $collection->add('admin.fr', new Route('/{!_locale}/administration', ['_locale' => 'fr', '_canonical_route' => 'admin'], ['_locale' => 'fr']));
+
+        $matcher = $this->getUrlMatcher($collection);
+        $this->assertEquals(['_route' => 'admin', '_locale' => 'en'], $matcher->match('/en/admin'));
+        $this->assertEquals(['_route' => 'admin', '_locale' => 'fr'], $matcher->match('/fr/administration'));
+
+        $this->expectException(ResourceNotFoundException::class);
+        $matcher->match('/zz/admin');
     }
 
     public function testTrailingEncodedNewlineIsNotOverlooked()
@@ -420,6 +474,33 @@ class UrlMatcherTest extends TestCase
         $matcher->match('/foo/');
     }
 
+    public function testMoreThanOneTrailingSlash()
+    {
+        $this->expectException(ResourceNotFoundException::class);
+        $coll = new RouteCollection();
+        $coll->add('foo', new Route('/foo/'));
+
+        $matcher = $this->getUrlMatcher($coll);
+        $matcher->match('/foo//');
+    }
+
+    public function testMoreThanOneTrailingSlashWithCatchAllRoute()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/'));
+        $coll->add('b', new Route('/login'));
+        $coll->add('c', new Route('/admin/'));
+        $coll->add('d', new Route('/blog/{slug}/'));
+        $coll->add('e', new Route('/{path}', [], ['path' => '.*']));
+
+        $matcher = $this->getUrlMatcher($coll);
+        $this->assertEquals(['_route' => 'e', 'path' => '/'], $matcher->match('//'));
+        $this->assertEquals(['_route' => 'e', 'path' => 'login//'], $matcher->match('/login//'));
+        $this->assertEquals(['_route' => 'e', 'path' => 'admin//'], $matcher->match('/admin//'));
+        $this->assertEquals(['_route' => 'e', 'path' => 'admin///'], $matcher->match('/admin///'));
+        $this->assertEquals(['_route' => 'e', 'path' => 'blog/foo//'], $matcher->match('/blog/foo//'));
+    }
+
     public function testSchemeRequirement()
     {
         $this->getExpectedException() ?: $this->expectException(ResourceNotFoundException::class);
@@ -458,6 +539,36 @@ class UrlMatcherTest extends TestCase
         $route->setCondition('context.getMethod() == "POST"');
         $coll->add('foo', $route);
         $matcher = $this->getUrlMatcher($coll);
+        $matcher->match('/foo');
+    }
+
+    public function testZeroCondition()
+    {
+        $coll = new RouteCollection();
+        $coll->add('foo', new Route('/foo', [], [], [], '', [], [], '0'));
+        $coll->add('bar', new Route('/bar/{id}', [], [], [], '', [], [], '0'));
+        $matcher = $this->getUrlMatcher($coll);
+
+        try {
+            $matcher->match('/foo');
+            $this->fail('A static route whose condition is "0" must not match.');
+        } catch (ResourceNotFoundException $e) {
+        }
+
+        $this->expectException(ResourceNotFoundException::class);
+        $matcher->match('/bar/1');
+    }
+
+    public function testZeroConditionNextToOtherConditions()
+    {
+        $coll = new RouteCollection();
+        $coll->add('foo', new Route('/foo', [], [], [], '', [], [], '0'));
+        $coll->add('bar', new Route('/bar', [], [], [], '', [], [], '1'));
+        $matcher = $this->getUrlMatcher($coll);
+
+        $this->assertEquals(['_route' => 'bar'], $matcher->match('/bar'));
+
+        $this->expectException(ResourceNotFoundException::class);
         $matcher->match('/foo');
     }
 
@@ -821,6 +932,190 @@ class UrlMatcherTest extends TestCase
         $this->assertEquals('b', $matcher->match('/bar/abc.123')['_route']);
     }
 
+    public function testHostVariableMatchingDotsKeepsTheOrderOfRoutes()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/{slug}', [], ['slug' => '\d+'], [], 'app.{sub}.{domain}'));
+        $coll->add('b', new Route('/admin/report/{id}', [], ['domain' => '.+'], [], '{domain}'));
+        $coll->add('c', new Route('/admin/{slug}/{id}', [], ['domain' => '.+'], [], '{tld}.{domain}'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'app.example.com'));
+        $this->assertSame('b', $matcher->match('/admin/report/1')['_route']);
+    }
+
+    /**
+     * @dataProvider provideHostsWithVariablesSharingTheirLabel
+     */
+    public function testHostVariableSharingItsLabelKeepsTheOrderOfRoutes(string $firstHost, string $secondHost, string $thirdHost, string $host)
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/foo', [], [], [], $firstHost));
+        $coll->add('b', new Route('/report/{id}', [], [], [], $secondHost));
+        $coll->add('c', new Route('/report/{id}', [], [], [], $thirdHost));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', $host));
+        $this->assertSame('b', $matcher->match('/report/1')['_route']);
+    }
+
+    public static function provideHostsWithVariablesSharingTheirLabel(): iterable
+    {
+        yield ['xyz-{sub}.example.com', '{sub}.example.com', 'app-{sub}.example.com', 'app-x.example.com'];
+        yield ['{c}-{b}.example.com', '{b}.example.com', '{a}-{b}.example.com', 'x-y.example.com'];
+        yield ['{c}x{b}', '{b}', '{a}x{b}', 'axb'];
+        yield ['bpi{n}.example.com', '{n}.example.com', 'api{n}.example.com', 'api1.example.com'];
+    }
+
+    /**
+     * @dataProvider provideVariableLengthRequirements
+     */
+    public function testVariableWithVariableLengthRequirementKeepsTheOrderOfRoutes(string $requirement)
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/media/{name}-original.jpg', [], ['name' => $requirement]));
+        $coll->add('b', new Route('/media/{name}.jpg', [], ['name' => $requirement]));
+
+        $matcher = $this->getUrlMatcher($coll);
+
+        $this->assertEquals(['_route' => 'a', 'name' => 'photo'], $matcher->match('/media/photo-original.jpg'));
+        $this->assertEquals(['_route' => 'b', 'name' => 'photo'], $matcher->match('/media/photo.jpg'));
+    }
+
+    public static function provideVariableLengthRequirements(): iterable
+    {
+        yield 'unbounded' => ['[a-z0-9-]+'];
+        yield 'bounded' => ['[a-z0-9-]{1,64}'];
+        yield 'bounded at the lookbehind limit' => ['[a-z0-9-]{1,255}'];
+        yield 'bounded past the lookbehind limit' => ['[a-z0-9-]{1,300}'];
+        yield 'alternation' => ['photo-original|photo'];
+        yield 'optional group' => ['[a-z]{5}(?:-[a-z]{8})?'];
+    }
+
+    public function testVariableWithVariableLengthRequirementKeepsTheCompiledRegexpValid()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/m/{v}b', [], ['v' => '[ab-]{1,4}']));
+        $coll->add('b', new Route('/m/{v}a', [], ['v' => '[ab-]{1,4}']));
+        $coll->add('c', new Route('/m/{v}', [], ['v' => '[ab-]{1,4}']));
+        $coll->add('d', new Route('/m/{v}/a', [], ['v' => '[ab-]+']));
+
+        $matcher = $this->getUrlMatcher($coll);
+
+        $this->assertEquals(['_route' => 'b', 'v' => 'a'], $matcher->match('/m/aa'));
+        $this->assertEquals(['_route' => 'a', 'v' => 'a'], $matcher->match('/m/ab'));
+        $this->assertEquals(['_route' => 'c', 'v' => 'aa-'], $matcher->match('/m/aa-'));
+    }
+
+    public function testHostVariableDoesNotMatchThePath()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/admin/report/{id}', [], [], [], 'app.{domain}'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'app.localhost'));
+        $this->assertEquals(['_route' => 'a', 'domain' => 'localhost', 'id' => '1'], $matcher->match('/admin/report/1'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'app'));
+
+        $this->expectException(ResourceNotFoundException::class);
+        $matcher->match('/x./admin/report/1');
+    }
+
+    public function testHostVariableWithPermissiveRequirementDoesNotMatchThePath()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/admin/report/{id}', [], ['domain' => '.+'], [], 'app.{domain}'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'app.example.com'));
+        $this->assertEquals(['_route' => 'a', 'domain' => 'example.com', 'id' => '1'], $matcher->match('/admin/report/1'));
+
+        $this->expectException(ResourceNotFoundException::class);
+        $matcher->match('/x./admin/report/1');
+    }
+
+    public function testHostVariableWithPermissiveRequirementMatchesTheHostOnly()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/{path}', [], ['domain' => '.+', 'path' => '.+'], [], 'app.{domain}'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'app.example.com'));
+        $this->assertEquals(['_route' => 'a', 'domain' => 'example.com', 'path' => 'foo./bar'], $matcher->match('/foo./bar'));
+    }
+
+    public function testHostVariableWithNamedGroupInRequirementDoesNotMatchThePath()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/admin/report/{id}', [], ['domain' => '(?<name>.+)'], [], 'app.{domain}'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'app.example.com'));
+        $parameters = $matcher->match('/admin/report/1');
+        $this->assertSame('a', $parameters['_route']);
+        $this->assertSame('example.com', $parameters['domain']);
+
+        $this->expectException(ResourceNotFoundException::class);
+        $matcher->match('/x./admin/report/1');
+    }
+
+    public function testStaticRouteWithHostVariableDoesNotMatchThePath()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/admin/report/{id}', [], [], [], 'app.{domain}', [], ['POST']));
+        $coll->add('b', new Route('/admin/report/latest', [], [], [], 'app.{domain}'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'app.localhost'));
+        $this->assertEquals(['_route' => 'b', 'domain' => 'localhost'], $matcher->match('/admin/report/latest'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'app'));
+
+        $this->expectException(ResourceNotFoundException::class);
+        $matcher->match('/x./admin/report/latest');
+    }
+
+    public function testHostVariableNamedRouteDoesNotMatchThePath()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/admin/report/{id}', [], [], [], 'app.{_route}'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'app.localhost'));
+        $this->assertEquals(['_route' => 'a', 'id' => '1'], $matcher->match('/admin/report/1'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'app'));
+
+        $this->expectException(ResourceNotFoundException::class);
+        $matcher->match('/x./admin/report/1');
+    }
+
+    public function testRouteVariableDoesNotReplaceTheRouteName()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/foo/{_route}/{bar}'));
+
+        $matcher = $this->getUrlMatcher($coll);
+        $this->assertEquals(['_route' => 'a', 'bar' => 'baz'], $matcher->match('/foo/abc/baz'));
+    }
+
+    public function testNamedGroupsInRequirements()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/admin/{section}/{id}', [], ['section' => '(?<s>[a-z]+)(?<!x)', 'id' => "(?'i'\\d+)"]));
+        $coll->add('b', new Route('/report/{id}', [], ['id' => '(?P<i>\d+)', 'tenant' => '(?<t>[a-z]+)'], [], '{tenant}.example.com'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'acme.example.com'));
+        $this->assertEquals(['_route' => 'a', 'section' => 'report', 'id' => '42'], $matcher->match('/admin/report/42'));
+        $this->assertEquals(['_route' => 'b', 'tenant' => 'acme', 'id' => '42'], $matcher->match('/report/42'));
+    }
+
+    public function testVariableInHostAndPathTakesTheValueOfTheHost()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/{tenant}/dashboard', [], [], [], '{tenant}.example.com'));
+        $coll->add('b', new Route('/{tenant}/report/{id}', [], [], [], '{id}.{tenant}.example.org'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', 'acme.example.com'));
+        $this->assertEquals(['_route' => 'a', 'tenant' => 'acme'], $matcher->match('/other/dashboard'));
+
+        $matcher = $this->getUrlMatcher($coll, new RequestContext('', 'GET', '1.acme.example.org'));
+        $this->assertEquals(['_route' => 'b', 'tenant' => 'acme', 'id' => '1'], $matcher->match('/other/report/2'));
+    }
+
     public function testSlashVariant()
     {
         $coll = new RouteCollection();
@@ -895,6 +1190,16 @@ class UrlMatcherTest extends TestCase
         $this->assertEquals(['_route' => 'a', 'a' => 'foo/'], $matcher->match('/foo/'));
     }
 
+    public function testGreedyTrailingRequirementAfterNamedGroup()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/{a}/{b}', [], ['a' => '(?P<c>[a-z]+)', 'b' => '.+']));
+
+        $matcher = $this->getUrlMatcher($coll);
+
+        $this->assertEquals(['_route' => 'a', 'a' => 'foo', 'b' => 'bar/'], $matcher->match('/foo/bar/'));
+    }
+
     public function testTrailingRequirementWithDefault()
     {
         $coll = new RouteCollection();
@@ -939,6 +1244,57 @@ class UrlMatcherTest extends TestCase
         $matcher = $this->getUrlMatcher($coll);
 
         $this->assertEquals(['_route' => 'a', '_' => '/'], $matcher->match('/hello/'));
+    }
+
+    public function testMoreThanOneTrailingSlashWithTrailingVar()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/{slug}/', [], ['slug' => '.+']));
+
+        $matcher = $this->getUrlMatcher($coll);
+
+        $this->assertEquals(['_route' => 'a', 'slug' => 'members'], $matcher->match('/members/'));
+        $this->assertEquals(['_route' => 'a', 'slug' => 'members//'], $matcher->match('/members//'));
+        $this->assertEquals(['_route' => 'a', 'slug' => 'members///'], $matcher->match('/members///'));
+        $this->assertEquals(['_route' => 'a', 'slug' => 'members/join'], $matcher->match('/members/join/'));
+        $this->assertEquals(['_route' => 'a', 'slug' => 'members/join//'], $matcher->match('/members/join//'));
+    }
+
+    public function testMoreThanOneTrailingSlashWithSeveralTrailingVars()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/{a}/{b}/', [], ['b' => '.+']));
+
+        $matcher = $this->getUrlMatcher($coll);
+
+        $this->assertEquals(['_route' => 'a', 'a' => 'x', 'b' => 'y'], $matcher->match('/x/y/'));
+        $this->assertEquals(['_route' => 'a', 'a' => 'x', 'b' => 'y//'], $matcher->match('/x/y//'));
+    }
+
+    public function testMoreThanOneTrailingSlashWithEmptiableTrailingVar()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/{v}/', [], ['v' => '.*']));
+
+        $matcher = $this->getUrlMatcher($coll);
+
+        $this->assertEquals(['_route' => 'a', 'v' => ''], $matcher->match('/'));
+        $this->assertEquals(['_route' => 'a', 'v' => '/'], $matcher->match('//'));
+        $this->assertEquals(['_route' => 'a', 'v' => '//'], $matcher->match('///'));
+        $this->assertEquals(['_route' => 'a', 'v' => 'a'], $matcher->match('/a/'));
+        $this->assertEquals(['_route' => 'a', 'v' => 'a//'], $matcher->match('/a//'));
+    }
+
+    public function testTrailingSlashRouteWithEmptiableTrailingVarAfterAStaticPart()
+    {
+        $coll = new RouteCollection();
+        $coll->add('a', new Route('/docs/{path}/', [], ['path' => '.*']));
+
+        $matcher = $this->getUrlMatcher($coll);
+
+        $this->assertEquals(['_route' => 'a', 'path' => ''], $matcher->match('/docs/'));
+        $this->assertEquals(['_route' => 'a', 'path' => '/'], $matcher->match('/docs//'));
+        $this->assertEquals(['_route' => 'a', 'path' => '//'], $matcher->match('/docs///'));
     }
 
     protected function getUrlMatcher(RouteCollection $routes, ?RequestContext $context = null)

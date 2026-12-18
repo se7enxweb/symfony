@@ -80,4 +80,24 @@ class MailboxHeaderTest extends TestCase
         $header = new MailboxHeader('Sender', new Address('fabien@symfony.com', 'Fabien Potencier'));
         $this->assertEquals('Sender: Fabien Potencier <fabien@symfony.com>', $header->toString());
     }
+
+    public function testLongDisplayNameThatIsNotAPhraseIsQuoted()
+    {
+        $name = str_repeat('a', 30).str_repeat(' ', 50000).'@';
+        $header = new MailboxHeader('Sender', new Address('fabien@symfony.com', $name));
+
+        $start = microtime(true);
+        $body = $header->getBodyAsString();
+
+        $this->assertLessThan(1, microtime(true) - $start);
+        $this->assertSame('"'.$name.'" <fabien@symfony.com>', $body);
+    }
+
+    public function testDisplayNameWithManyNestedCommentsIsQuoted()
+    {
+        $name = 'a'.str_repeat('(', 10000).str_repeat(')', 10000);
+        $header = new MailboxHeader('Sender', new Address('fabien@symfony.com', $name));
+
+        $this->assertSame('"'.$name.'" <fabien@symfony.com>', $header->getBodyAsString());
+    }
 }

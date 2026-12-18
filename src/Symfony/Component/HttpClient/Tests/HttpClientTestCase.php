@@ -12,7 +12,9 @@
 namespace Symfony\Component\HttpClient\Tests;
 
 use PHPUnit\Framework\SkippedTestSuiteError;
+use Psr\Log\LoggerAwareInterface;
 use Symfony\Bridge\PhpUnit\DnsMock;
+use Symfony\Component\HttpClient\CurlHttpClient;
 use Symfony\Component\HttpClient\Exception\ClientException;
 use Symfony\Component\HttpClient\Exception\InvalidArgumentException;
 use Symfony\Component\HttpClient\Exception\TransportException;
@@ -24,11 +26,12 @@ use Symfony\Component\Process\Process;
 use Symfony\Contracts\HttpClient\Exception\RedirectionExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\Test\HttpClientTestCase as BaseHttpClientTestCase;
+use Symfony\Contracts\HttpClient\Test\TestHttpServer;
 
 /*
 Tests for HTTP2 Push need a recent version of both PHP and curl. This docker command should run them:
 docker run -it --rm -v $(pwd):/app -v /path/to/vulcain:/usr/local/bin/vulcain -w /app php:7.3-alpine ./phpunit src/Symfony/Component/HttpClient --filter Push
-The vulcain binary can be found at https://github.com/symfony/binary-utils/releases/download/v0.1/vulcain_0.1.3_Linux_x86_64.tar.gz - see https://github.com/dunglas/vulcain for source
+The vulcain binary can be found at https://github.com/symfony-tools/binary-utils/releases/download/v0.1/vulcain_0.1.3_Linux_x86_64.tar.gz - see https://github.com/dunglas/vulcain for source
 */
 
 abstract class HttpClientTestCase extends BaseHttpClientTestCase
@@ -42,6 +45,28 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
         }
 
         parent::testTimeoutOnDestruct();
+    }
+
+    /**
+     * @requires extension openssl
+     */
+    public function testRedirectToADifferentSchemeDropsCredentials()
+    {
+        TestRedirectServer::start();
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $response = $client->request('GET', 'https://127.0.0.1:8059/', [
+            'auth_basic' => 'foo:bar',
+            'headers' => ['Cookie' => 'a=b', 'X-Custom' => 'kept'],
+            'verify_peer' => false,
+            'verify_host' => false,
+        ]);
+        $headers = $response->toArray();
+
+        $this->assertSame('http://127.0.0.1:8059/', $response->getInfo('url'));
+        $this->assertSame('kept', $headers['x-custom']);
+        $this->assertArrayNotHasKey('authorization', $headers);
+        $this->assertArrayNotHasKey('cookie', $headers);
     }
 
     public function testAcceptHeader()
@@ -215,6 +240,40 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
             'Response: "200 https://127.0.0.1:3000/json/3"',
         ];
         $this->assertSame($expected, $logger->logs);
+    }
+
+    public function testHttp2PushVulcainWithOtherTlsOptions()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+        self::startVulcain($client);
+        $logger = new TestLogger();
+        $client->setLogger($logger);
+
+        $client->request('GET', 'https://127.0.0.1:3000/json', [
+            'headers' => [
+                'Preload' => '/documents/*/id',
+            ],
+        ])->toArray();
+
+        $requests = [
+            '/json/1' => ['verify_peer' => true],
+            '/json/2' => ['cafile' => __DIR__.'/Fixtures/tls/server.crt'],
+            '/json/3' => ['ciphers' => 'DEFAULT'],
+        ];
+
+        foreach ($requests as $path => $options) {
+            try {
+                $client->request('GET', 'https://127.0.0.1:3000'.$path, $options)->getStatusCode();
+            } catch (TransportException $e) {
+            }
+        }
+
+        $client->reset();
+
+        foreach ($requests as $path => $options) {
+            $this->assertNotContains('Accepting pushed response: "GET https://127.0.0.1:3000'.$path.'"', $logger->logs);
+            $this->assertContains('Request: "GET https://127.0.0.1:3000'.$path.'"', $logger->logs);
+        }
     }
 
     public function testPause()
@@ -555,6 +614,64 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
         $this->assertSame('http://localhost:8057/', $response->getInfo('redirect_url'));
     }
 
+    public function testNoPrivateNetworkWithUserinfoAndRedirect()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+        $client = new NoPrivateNetworkHttpClient($client, '104.26.14.6/32');
+        $response = $client->request('GET', 'http://foo:bar@localhost:8057/302/relative');
+
+        $this->assertSame('foo', $response->toArray()['PHP_AUTH_USER']);
+        $this->assertSame('http://localhost:8057/', $response->getInfo('url'));
+    }
+
+    public function testUserinfoFollowsRedirectsToTheSameOriginOnly()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        foreach ([$client, new NoPrivateNetworkHttpClient($client, '104.26.14.6/32')] as $client) {
+            // "/301" redirects to another origin when it gets the credentials, and "/302" redirects back when it doesn't
+            $response = $client->request('GET', 'http://foo:bar@localhost:8057/301');
+
+            $this->assertSame('foo', $response->toArray()['PHP_AUTH_USER'] ?? null);
+            $this->assertSame('http://localhost:8057/', $response->getInfo('url'));
+            $this->assertSame(2, $response->getInfo('redirect_count'));
+        }
+    }
+
+    public function testUserinfoIsNotReported()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+        $logger = new TestLogger();
+
+        if ($client instanceof LoggerAwareInterface) {
+            $client->setLogger($logger);
+        }
+
+        $progressInfo = [];
+        $response = $client->request('GET', 'http://foo:bar@localhost:8057/302/relative', [
+            'on_progress' => static function (int $dlNow, int $dlSize, array $info) use (&$progressInfo) {
+                $progressInfo[] = [$info['url'] ?? null, $info['redirect_url'] ?? null];
+            },
+        ]);
+
+        $this->assertSame('foo', $response->toArray()['PHP_AUTH_USER']);
+        $this->assertSame('http://localhost:8057/', $response->getInfo('url'));
+
+        $response = $client->request('GET', 'http://foo:bar@localhost:8057/302/relative', ['max_redirects' => 0]);
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('http://localhost:8057/', $response->getInfo('redirect_url'));
+
+        try {
+            $client->request('GET', 'http://foo:bar@localhost:8057/404')->getContent();
+            $this->fail(ClientException::class.' expected');
+        } catch (ClientException $e) {
+            $this->assertSame('HTTP/1.1 404 Not Found returned for "http://localhost:8057/404".', $e->getMessage());
+        }
+
+        $this->assertStringNotContainsString('foo:bar', json_encode([$progressInfo, $logger->logs]));
+    }
+
     public function testNoPrivateNetworkStream()
     {
         $client = $this->getHttpClient(__FUNCTION__);
@@ -590,6 +707,44 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
         $this->assertTrue($chunk->isLast());
     }
 
+    public function testProxyDoesNotReceiveTheFragment()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $response = $client->request('GET', 'http://localhost:8057/#fragment', [
+            'proxy' => 'http://localhost:8057',
+        ]);
+        $this->assertSame('http://localhost:8057/', $response->toArray()['REQUEST_URI']);
+
+        // libcurl < 7.62 removes the fragment from CURLINFO_EFFECTIVE_URL
+        $fragment = $client instanceof CurlHttpClient && 0x073E00 > curl_version()['version_number'] ? '' : '#fragment';
+        $this->assertSame('http://localhost:8057/'.$fragment, $response->getInfo('url'));
+
+        $response = $client->request('GET', 'http://localhost:8057/302?location=http://localhost:8057/%23fragment', [
+            'proxy' => 'http://localhost:8057',
+        ]);
+        $this->assertSame('http://localhost:8057/', $response->toArray()['REQUEST_URI']);
+    }
+
+    public function testRedirectToTheFirstLocation()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $response = $client->request('GET', 'http://localhost:8057/302/two-locations', ['max_redirects' => 0]);
+
+        if (!isset($response->getHeaders(false)['location'])) {
+            $this->markTestSkipped('The test server of symfony/http-client-contracts has no "/302/two-locations" route.');
+        }
+
+        $this->assertSame(302, $response->getStatusCode());
+        $this->assertSame('http://localhost:8057/', $response->getInfo('redirect_url'));
+
+        $response = $client->request('GET', 'http://localhost:8057/302/two-locations');
+
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertSame('http://localhost:8057/', $response->getInfo('url'));
+    }
+
     public function testNoRedirectWithInvalidLocation()
     {
         $client = $this->getHttpClient(__FUNCTION__);
@@ -601,5 +756,45 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
         $response = $client->request('GET', 'http://localhost:8057/302?location=http:localhost');
 
         $this->assertSame(302, $response->getStatusCode());
+    }
+
+    /**
+     * @dataProvider getRedirectWithHostHeaderTests
+     */
+    public function testRedirectWithHostHeader(string $url, bool $redirectWithAuth, string $expectedHost)
+    {
+        $p = TestHttpServer::start(8067);
+
+        try {
+            $client = $this->getHttpClient(__FUNCTION__);
+
+            $response = $client->request('GET', $url, [
+                'headers' => [
+                    'Host' => 'foo.example.com',
+                    'Authorization' => 'Basic Zm9vOmJhcg==',
+                ],
+            ]);
+            $body = $response->toArray();
+        } finally {
+            $p->stop();
+        }
+
+        $this->assertSame('http://localhost:8057/', $response->getInfo('url'));
+        $this->assertSame($expectedHost, $body['HTTP_HOST']);
+
+        if ($redirectWithAuth) {
+            $this->assertSame('Basic Zm9vOmJhcg==', $body['HTTP_AUTHORIZATION']);
+        } else {
+            $this->assertArrayNotHasKey('HTTP_AUTHORIZATION', $body);
+        }
+    }
+
+    public static function getRedirectWithHostHeaderTests()
+    {
+        return [
+            'same host and port' => ['url' => 'http://localhost:8057/301/proxy', 'redirectWithAuth' => true, 'expectedHost' => 'localhost:8057'],
+            'other port' => ['url' => 'http://localhost:8067/301/proxy', 'redirectWithAuth' => false, 'expectedHost' => 'localhost:8057'],
+            'other host' => ['url' => 'http://127.0.0.1:8057/301/proxy', 'redirectWithAuth' => false, 'expectedHost' => 'localhost:8057'],
+        ];
     }
 }

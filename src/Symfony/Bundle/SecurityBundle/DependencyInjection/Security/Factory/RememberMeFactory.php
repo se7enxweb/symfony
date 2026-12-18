@@ -93,6 +93,7 @@ class RememberMeFactory implements SecurityFactoryInterface, AuthenticatorFactor
         $listener = $container->setDefinition($listenerId, new ChildDefinition('security.authentication.listener.rememberme'));
         $listener->replaceArgument(1, new Reference($rememberMeServicesId));
         $listener->replaceArgument(5, $config['catch_exceptions']);
+        $listener->replaceArgument(6, new Reference('security.authentication.session_strategy.'.$id));
 
         // remember-me logout listener
         $container->setDefinition('security.logout.listener.remember_me.'.$id, new Definition(RememberMeLogoutListener::class))
@@ -122,6 +123,7 @@ class RememberMeFactory implements SecurityFactoryInterface, AuthenticatorFactor
         if (isset($config['service'])) {
             $container->register($rememberMeHandlerId, DecoratedRememberMeHandler::class)
                 ->addArgument(new Reference($config['service']))
+                ->addArgument(array_intersect_key($config, $this->options))
                 ->addTag('security.remember_me_handler', ['firewall' => $firewallName]);
         } elseif (isset($config['token_provider'])) {
             $tokenProviderId = $this->createTokenProvider($container, $firewallName, $config['token_provider']);
@@ -132,6 +134,7 @@ class RememberMeFactory implements SecurityFactoryInterface, AuthenticatorFactor
                 ->replaceArgument(2, new Reference($userProviderId))
                 ->replaceArgument(4, $config)
                 ->replaceArgument(6, $tokenVerifier)
+                ->replaceArgument(7, $container->hasDefinition('security.user_providers') ? $userProviderId : null)
                 ->addTag('security.remember_me_handler', ['firewall' => $firewallName]);
         } else {
             $signatureHasherId = 'security.authenticator.remember_me_signature_hasher.'.$firewallName;
@@ -139,6 +142,10 @@ class RememberMeFactory implements SecurityFactoryInterface, AuthenticatorFactor
                 ->replaceArgument(1, $config['signature_properties'])
                 ->replaceArgument(2, $config['secret'])
             ;
+
+            if ($container->hasDefinition('security.user_providers')) {
+                $container->getDefinition($signatureHasherId)->setArgument('$purpose', 'remember_me:'.$userProviderId);
+            }
 
             $container->setDefinition($rememberMeHandlerId, new ChildDefinition('security.authenticator.signature_remember_me_handler'))
                 ->replaceArgument(0, new Reference($signatureHasherId))
@@ -304,7 +311,12 @@ class RememberMeFactory implements SecurityFactoryInterface, AuthenticatorFactor
             throw new \RuntimeException('You must configure at least one remember-me aware listener (such as form-login) for each firewall that has remember-me enabled.');
         }
 
-        $rememberMeServices->replaceArgument(0, new IteratorArgument(array_unique($userProviders)));
+        $userProviders = array_unique($userProviders);
+        $rememberMeServices->replaceArgument(0, new IteratorArgument($userProviders));
+
+        if (!isset($config['service']) && $container->hasDefinition('security.user_providers')) {
+            $rememberMeServices->setArgument('$realm', implode("\n", $userProviders));
+        }
     }
 
     private function createTokenProvider(ContainerBuilder $container, string $firewallName, array $config): string

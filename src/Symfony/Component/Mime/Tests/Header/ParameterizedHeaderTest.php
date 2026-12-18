@@ -12,6 +12,7 @@
 namespace Symfony\Component\Mime\Tests\Header;
 
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Mime\Exception\RfcComplianceException;
 use Symfony\Component\Mime\Header\ParameterizedHeader;
 
 class ParameterizedHeaderTest extends TestCase
@@ -56,6 +57,13 @@ class ParameterizedHeaderTest extends TestCase
         $header = new ParameterizedHeader('Content-Type', 'attachment');
         $header->setParameters(['filename' => 'my file.txt']);
         $this->assertEquals('attachment; filename="my file.txt"', $header->getBodyAsString());
+    }
+
+    public function testQuotesAndBackslashesAreEscapedInQuotedString()
+    {
+        $header = new ParameterizedHeader('Content-Disposition', 'attachment');
+        $header->setParameters(['filename' => 'my "file" \\ 1.txt']);
+        $this->assertEquals('attachment; filename="my \\"file\\" \\\\ 1.txt"', $header->getBodyAsString());
     }
 
     public function testFormDataResultsInQuotedString()
@@ -231,6 +239,24 @@ class ParameterizedHeaderTest extends TestCase
         $this->assertEquals('X-Foo: bar; says*='.$header->getCharset()."''fo%8Fbar", $header->toString());
     }
 
+    public function testParamsAreEncodedIfTheyHoldAControlCharacter()
+    {
+        $value = 'fo'.pack('C', 0x00).'bar';
+        $header = new ParameterizedHeader('X-Foo', 'bar');
+        $header->setCharset('iso-8859-1');
+        $header->setParameters(['says' => $value]);
+        $this->assertEquals('X-Foo: bar; says*='.$header->getCharset()."''fo%00bar", $header->toString());
+    }
+
+    public function testParamsAreEncodedIfTheyHoldAControlCharacterWithLegacyEncodingEnabled()
+    {
+        $value = 'fo'.pack('C', 0x00).'bar';
+        $header = new ParameterizedHeader('Content-Type', 'bar');
+        $header->setCharset('iso-8859-1');
+        $header->setParameters(['says' => $value]);
+        $this->assertEquals('Content-Type: bar; says="=?'.$header->getCharset().'?Q?fo=00bar?="', $header->toString());
+    }
+
     public function testParamsAreEncodedWithLegacyEncodingEnabled()
     {
         $value = 'fo'.pack('C', 0x8F).'bar';
@@ -305,5 +331,45 @@ class ParameterizedHeaderTest extends TestCase
         $header = new ParameterizedHeader('Content-Type', 'text/html');
         $header->setParameters(['charset' => 'utf-8', 'delsp' => 'yes']);
         $this->assertEquals('utf-8', $header->getParameter('charset'));
+    }
+
+    /**
+     * @dataProvider provideInvalidParameterNames
+     */
+    public function testConstructorRejectsInvalidParameterName(string $name)
+    {
+        $this->expectException(RfcComplianceException::class);
+        new ParameterizedHeader('Content-Type', 'text/plain', [$name => 'value']);
+    }
+
+    /**
+     * @dataProvider provideInvalidParameterNames
+     */
+    public function testSetParameterRejectsInvalidParameterName(string $name)
+    {
+        $header = new ParameterizedHeader('Content-Type', 'text/plain');
+        $this->expectException(RfcComplianceException::class);
+        $header->setParameter($name, 'value');
+    }
+
+    /**
+     * @dataProvider provideInvalidParameterNames
+     */
+    public function testSetParametersRejectsInvalidParameterName(string $name)
+    {
+        $header = new ParameterizedHeader('Content-Type', 'text/plain');
+        $this->expectException(RfcComplianceException::class);
+        $header->setParameters([$name => 'value']);
+    }
+
+    public static function provideInvalidParameterNames(): iterable
+    {
+        yield 'CRLF injection' => ["name\r\nX-Injected: bar"];
+        yield 'LF only' => ["name\nX-Injected: bar"];
+        yield 'CR only' => ["name\rX-Injected: bar"];
+        yield 'space' => ['my param'];
+        yield 'semicolon' => ['na;me'];
+        yield 'equals' => ['na=me'];
+        yield 'quote' => ['na"me'];
     }
 }

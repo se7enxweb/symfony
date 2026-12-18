@@ -46,6 +46,9 @@ abstract class AbstractBrowser
     private $redirectCount = 0;
     private $redirects = [];
     private $isMainRequest = true;
+    private $mainRequestOrigin;
+    private $isCrossOriginRedirect = false;
+    private $isMetaRefresh = false;
 
     /**
      * @param array $server The server parameters (equivalent of $_SERVER)
@@ -375,7 +378,8 @@ abstract class AbstractBrowser
         }
 
         if (!isset($server['HTTP_REFERER']) && !$this->history->isEmpty()) {
-            $server['HTTP_REFERER'] = $this->history->current()->getUri();
+            // RFC 9110 forbids the userinfo and the fragment in the Referer header
+            $server['HTTP_REFERER'] = preg_replace(['{^([^:/?#]++://)[^/?#]*@}', '{#.*}s'], ['$1', ''], $this->history->current()->getUri());
         }
 
         if (empty($server['HTTP_HOST'])) {
@@ -383,6 +387,14 @@ abstract class AbstractBrowser
         }
 
         $server['HTTPS'] = 'https' === parse_url($uri, \PHP_URL_SCHEME);
+
+        $origin = parse_url($uri, \PHP_URL_SCHEME).'://'.$this->extractHost($uri);
+
+        if ($this->isMainRequest) {
+            $this->mainRequestOrigin = $origin;
+        }
+
+        $this->isCrossOriginRedirect = $origin !== $this->mainRequestOrigin;
 
         $this->internalRequest = new Request($uri, $method, $parameters, $files, $this->cookieJar->allValues($uri), $server, $content);
 
@@ -422,6 +434,7 @@ abstract class AbstractBrowser
         if ($this->followMetaRefresh && null !== $redirect = $this->getMetaRefreshUrl()) {
             $this->redirect = $redirect;
             $this->redirects[serialize($this->history->current())] = true;
+            $this->isMetaRefresh = true;
             $this->crawler = $this->followRedirect();
         }
 
@@ -568,6 +581,9 @@ abstract class AbstractBrowser
      */
     public function followRedirect()
     {
+        $isMetaRefresh = $this->isMetaRefresh;
+        $this->isMetaRefresh = false;
+
         if (empty($this->redirect)) {
             throw new \LogicException('The request was not redirected.');
         }
@@ -581,7 +597,7 @@ abstract class AbstractBrowser
 
         $request = $this->internalRequest;
 
-        if (\in_array($this->internalResponse->getStatusCode(), [301, 302, 303])) {
+        if ($isMetaRefresh || \in_array($this->internalResponse->getStatusCode(), [301, 302, 303])) {
             $method = 'GET';
             $files = [];
             $content = null;
@@ -601,13 +617,33 @@ abstract class AbstractBrowser
         $server = $request->getServer();
         $server = $this->updateServerFromUri($server, $this->redirect);
 
+        // Authorization and Cookie headers MUST NOT follow redirects to another scheme or authority
+        $uri = $this->getAbsoluteUri($this->redirect);
+        if (parse_url($uri, \PHP_URL_SCHEME) !== parse_url($request->getUri(), \PHP_URL_SCHEME) || $this->extractHost($uri) !== $this->extractHost($request->getUri())) {
+            foreach ($server as $key => $value) {
+                if (\in_array(strtolower(str_replace('_', '-', $key)), ['http-authorization', 'http-cookie'], true)) {
+                    unset($server[$key]);
+                }
+            }
+        }
+
         $this->isMainRequest = false;
 
-        $response = $this->request($method, $this->redirect, $parameters, $files, $server, $content);
+        try {
+            return $this->request($method, $this->redirect, $parameters, $files, $server, $content);
+        } finally {
+            $this->isMainRequest = true;
+        }
+    }
 
-        $this->isMainRequest = true;
-
-        return $response;
+    /**
+     * Tells whether the current request follows a redirect to another scheme or authority than the main request.
+     *
+     * @internal
+     */
+    protected function isCrossOriginRedirect(): bool
+    {
+        return $this->isCrossOriginRedirect;
     }
 
     /**

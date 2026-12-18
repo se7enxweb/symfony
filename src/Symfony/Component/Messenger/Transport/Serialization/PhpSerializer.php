@@ -79,7 +79,12 @@ class PhpSerializer implements SerializerInterface
             ini_set('unserialize_callback_func', $prevUnserializeHandler);
         }
 
-        return $envelope;
+        if (!$envelope instanceof Envelope) {
+            throw new MessageDecodingFailedException('Could not decode message into an Envelope.');
+        }
+
+        // encoding strips these stamps, so they never come from a transport
+        return $envelope->withoutStampsOfType(NonSendableStampInterface::class);
     }
 
     /**

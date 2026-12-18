@@ -105,13 +105,13 @@ class ConsoleFormatter implements FormatterInterface
         $record = $this->replacePlaceHolder($record);
 
         if (!$this->options['ignore_empty_context_and_extra'] || !empty($record['context'])) {
-            $context = ($this->options['multiline'] ? "\n" : ' ').$this->dumpData($record['context']);
+            $context = ($this->options['multiline'] ? "\n" : ' ').OutputFormatter::escape($this->dumpData($record['context']));
         } else {
             $context = '';
         }
 
         if (!$this->options['ignore_empty_context_and_extra'] || !empty($record['extra'])) {
-            $extra = ($this->options['multiline'] ? "\n" : ' ').$this->dumpData($record['extra']);
+            $extra = ($this->options['multiline'] ? "\n" : ' ').OutputFormatter::escape($this->dumpData($record['extra']));
         } else {
             $extra = '';
         }
@@ -119,12 +119,12 @@ class ConsoleFormatter implements FormatterInterface
         $formatted = strtr($this->options['format'], [
             '%datetime%' => $record['datetime'] instanceof \DateTimeInterface
                 ? $record['datetime']->format($this->options['date_format'])
-                : $record['datetime'],
+                : self::escape($record['datetime']),
             '%start_tag%' => sprintf('<%s>', self::LEVEL_COLOR_MAP[$record['level']]),
-            '%level_name%' => sprintf($this->options['level_name_format'], $record['level_name']),
+            '%level_name%' => sprintf($this->options['level_name_format'], self::escape($record['level_name'])),
             '%end_tag%' => '</>',
-            '%channel%' => $record['channel'],
-            '%message%' => $this->replacePlaceHolder($record)['message'],
+            '%channel%' => self::escape($record['channel']),
+            '%message%' => $record['message'],
             '%context%' => $context,
             '%extra%' => $extra,
         ]);
@@ -164,20 +164,29 @@ class ConsoleFormatter implements FormatterInterface
         $message = $record['message'];
 
         if (!str_contains($message, '{')) {
+            $record['message'] = self::escape($message);
+
             return $record;
         }
 
-        $context = $record['context'];
-
-        $replacements = [];
-        foreach ($context as $k => $v) {
+        // NUL bytes delimit the placeholders matched in the raw message and are removed from the rest of it.
+        $replacements = ["\0" => ''];
+        $values = [];
+        foreach ($record['context'] as $k => $v) {
             // Remove quotes added by the dumper around string.
             $v = trim($this->dumpData($v, false), '"');
             $v = OutputFormatter::escape($v);
-            $replacements['{'.$k.'}'] = sprintf('<comment>%s</>', $v);
+            $replacements['{'.$k.'}'] = "\0".\count($values)."\0";
+            $values[] = sprintf('<comment>%s</>', $v);
         }
 
-        $record['message'] = strtr($message, $replacements);
+        $parts = explode("\0", strtr($message, $replacements));
+
+        foreach ($parts as $i => $part) {
+            $parts[$i] = $i % 2 ? $values[$part] : self::escape($part);
+        }
+
+        $record['message'] = implode('', $parts);
 
         return $record;
     }
@@ -205,5 +214,12 @@ class ConsoleFormatter implements FormatterInterface
         ftruncate($this->outputBuffer, 0);
 
         return rtrim($dump);
+    }
+
+    private static function escape(string $value): string
+    {
+        // \xC2 followed by C0 controls and [\x80-\x9F] is removed at once, so that removing the C0 controls cannot create a C1 control
+        // A trailing \xC2 is removed too, so that what follows it cannot complete a C1 control, for example after an empty placeholder
+        return OutputFormatter::escape(rtrim(preg_replace('/\xC2(?:[\x00-\x08\x0B-\x1F\x7F]*+[\x80-\x9F])++|[\x00-\x08\x0B-\x1F\x7F]/', '', $value), "\xC2"));
     }
 }

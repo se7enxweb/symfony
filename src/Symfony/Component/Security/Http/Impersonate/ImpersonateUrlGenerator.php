@@ -67,6 +67,9 @@ class ImpersonateUrlGenerator
 
         if (null === $targetUri) {
             $targetUri = $request->getRequestUri();
+
+            // a leading "//" or "/\", even with tabs or newlines in between, would make the path point to another host
+            $targetUri = preg_replace(['#^/[\t\n\r]*+\K/#', '#^/[\t\n\r]*+\K\\\\#'], ['%2F', '%5C'], $targetUri);
         }
 
         $targetUri .= (str_contains($targetUri, '?') ? '&' : '?').http_build_query([$switchUserConfig['parameter'] => SwitchUserListener::EXIT_VALUE], '', '&');

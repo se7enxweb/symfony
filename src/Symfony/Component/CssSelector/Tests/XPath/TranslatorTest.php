@@ -13,8 +13,11 @@ namespace Symfony\Component\CssSelector\Tests\XPath;
 
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\CssSelector\Exception\ExpressionErrorException;
+use Symfony\Component\CssSelector\Node\ClassNode;
+use Symfony\Component\CssSelector\Node\CombinedSelectorNode;
 use Symfony\Component\CssSelector\Node\ElementNode;
 use Symfony\Component\CssSelector\Node\FunctionNode;
+use Symfony\Component\CssSelector\Node\SelectorNode;
 use Symfony\Component\CssSelector\Parser\Parser;
 use Symfony\Component\CssSelector\XPath\Extension\HtmlExtension;
 use Symfony\Component\CssSelector\XPath\Translator;
@@ -34,6 +37,20 @@ class TranslatorTest extends TestCase
         $translator = new Translator();
         $translator->registerExtension(new HtmlExtension($translator));
         $this->assertEquals($xpath, $translator->cssToXPath($css, ''));
+    }
+
+    /** @dataProvider provideLongChains */
+    public function testTranslateLongChain(\Closure $buildTree, int $classes)
+    {
+        $translator = new Translator();
+        $translator->registerExtension(new HtmlExtension($translator));
+        $selector = new SelectorNode($buildTree($classes));
+
+        $start = microtime(true);
+        $xpath = $translator->selectorToXPath($selector);
+
+        $this->assertLessThan(4, microtime(true) - $start);
+        $this->assertSame($classes, substr_count($xpath, "' b '"));
     }
 
     public function testCssToXPathPseudoElement()
@@ -191,6 +208,9 @@ HTML
             ['e[foo*="bar"]', "e[@foo and contains(@foo, 'bar')]"],
             ['e[foo!="bar"]', "e[not(@foo) or @foo != 'bar']"],
             ['e[foo!="bar"][foo!="baz"]', "e[(not(@foo) or @foo != 'bar') and (not(@foo) or @foo != 'baz')]"],
+            ['e[a][b][c][d]', 'e[(((@a) and (@b)) and (@c)) and (@d)]'],
+            ['e[a]:not([b]):not([c])', 'e[((@a) and (not(@b))) and (not(@c))]'],
+            ['e[a][b] > f[c][d] ~ g[e]', 'e[(@a) and (@b)]/f[(@c) and (@d)]/following-sibling::g[@e]'],
             ['e[hreflang|="en"]', "e[@hreflang and (@hreflang = 'en' or starts-with(@hreflang, 'en-'))]"],
             ['e:nth-child(1)', "*/*[(name() = 'e') and (position() = 1)]"],
             ['e:nth-last-child(1)', "*/*[(name() = 'e') and (position() = last() - 0)]"],
@@ -220,6 +240,28 @@ HTML
             ['e ~ f', 'e/following-sibling::f'],
             ['div#container p', "div[@id = 'container']/descendant-or-self::*/p"],
         ];
+    }
+
+    public static function provideLongChains(): iterable
+    {
+        // the parser rejects selectors that are that long, so the trees are built by hand
+        yield 'a.b.b...' => [static function (int $classes) {
+            $tree = new ElementNode(null, 'a');
+            for ($i = 0; $i < $classes; ++$i) {
+                $tree = new ClassNode($tree, 'b');
+            }
+
+            return $tree;
+        }, 30000];
+
+        yield 'a a.b a.b...' => [static function (int $classes) {
+            $tree = new ElementNode(null, 'a');
+            for ($i = 0; $i < $classes; ++$i) {
+                $tree = new CombinedSelectorNode($tree, ' ', new ClassNode(new ElementNode(null, 'a'), 'b'));
+            }
+
+            return $tree;
+        }, 22000];
     }
 
     public static function getXmlLangTestData()

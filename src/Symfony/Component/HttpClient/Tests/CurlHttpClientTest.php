@@ -13,7 +13,10 @@ namespace Symfony\Component\HttpClient\Tests;
 
 use Symfony\Component\HttpClient\CurlHttpClient;
 use Symfony\Component\HttpClient\Exception\InvalidArgumentException;
+use Symfony\Component\HttpClient\Exception\TransportException;
+use Symfony\Component\HttpClient\Internal\CurlClientState;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Symfony\Contracts\HttpClient\Test\TestHttpServer;
 
 /**
  * @requires extension curl
@@ -21,6 +24,8 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
  */
 class CurlHttpClientTest extends HttpClientTestCase
 {
+    private const HTTPS_PROXY_ERROR = 'Cannot use an "https://" proxy: the installed curl does not support HTTPS proxies and could connect to it in cleartext; curl 7.52 or higher is required.';
+
     protected function getHttpClient(string $testCase): HttpClientInterface
     {
         if (!str_contains($testCase, 'Push')) {
@@ -85,6 +90,60 @@ class CurlHttpClientTest extends HttpClientTestCase
         ]);
     }
 
+    public function testOverridingCookieUsingCurlOptions()
+    {
+        $httpClient = $this->getHttpClient(__FUNCTION__);
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Cannot set "CURLOPT_COOKIE" with "extra.curl", use option "headers" instead.');
+
+        $httpClient->request('GET', 'http://localhost:8057/', [
+            'extra' => [
+                'curl' => [
+                    \CURLOPT_COOKIE => 'foo=bar',
+                ],
+            ],
+        ]);
+    }
+
+    public function testSendingCredentialsToOtherHostsUsingCurlOptions()
+    {
+        $httpClient = $this->getHttpClient(__FUNCTION__);
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Cannot set "CURLOPT_UNRESTRICTED_AUTH" with "extra.curl".');
+
+        $httpClient->request('GET', 'http://localhost:8057/', [
+            'extra' => [
+                'curl' => [
+                    \CURLOPT_UNRESTRICTED_AUTH => true,
+                ],
+            ],
+        ]);
+    }
+
+    public function testOverridingProtocolsUsingCurlOptions()
+    {
+        if (!\defined('CURLOPT_PROTOCOLS_STR')) {
+            $this->markTestSkipped('CURLOPT_PROTOCOLS_STR requires PHP 8.3 and curl 7.85.');
+        }
+
+        $httpClient = $this->getHttpClient(__FUNCTION__);
+
+        foreach (['CURLOPT_PROTOCOLS_STR', 'CURLOPT_REDIR_PROTOCOLS_STR'] as $option) {
+            try {
+                $httpClient->request('GET', 'http://localhost:8057/', [
+                    'extra' => [
+                        'curl' => [
+                            \constant($option) => 'all',
+                        ],
+                    ],
+                ]);
+                $this->fail(sprintf('"%s" should be rejected.', $option));
+            } catch (InvalidArgumentException $e) {
+                $this->assertSame(sprintf('Cannot set "%s" with "extra.curl".', $option), $e->getMessage());
+            }
+        }
+    }
+
     public function testOverridingHttpMethodUsingCurlOptions()
     {
         $httpClient = $this->getHttpClient(__FUNCTION__);
@@ -115,6 +174,86 @@ class CurlHttpClientTest extends HttpClientTestCase
         ]);
     }
 
+    public function testHttpsProxyIsRejectedWhenCurlLacksSupport()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $this->withProxyEnvironment([], [], false, function () use ($client) {
+            $this->expectException(TransportException::class);
+            $this->expectExceptionMessage(self::HTTPS_PROXY_ERROR);
+
+            $client->request('GET', 'http://127.0.0.1:8057/', ['proxy' => 'https://127.0.0.1:8057']);
+        });
+    }
+
+    public function testHttpsProxyFromServerVarsIsRejectedWhenCurlLacksSupport()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $this->withProxyEnvironment(['https_proxy' => 'https://127.0.0.1:8057'], [], false, function () use ($client) {
+            $this->expectException(TransportException::class);
+            $this->expectExceptionMessage(self::HTTPS_PROXY_ERROR);
+
+            $client->request('GET', 'https://127.0.0.1:8057/');
+        });
+    }
+
+    public function testProxyFromProcessEnvIsNotUsed()
+    {
+        if ('\\' === \DIRECTORY_SEPARATOR) {
+            $this->markTestSkipped('http_proxy and HTTP_PROXY are the same environment variable on Windows.');
+        }
+
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        // Only curl reads the process environment, and it must not do so behind our back
+        $this->withProxyEnvironment([], ['http_proxy' => 'http://127.0.0.1:9'], true, function () use ($client) {
+            $response = $client->request('GET', 'http://127.0.0.1:8057/');
+
+            $this->assertSame(200, $response->getStatusCode());
+        });
+    }
+
+    public function testHttpsProxyIsRejectedOnRedirectWhenCurlLacksSupport()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $this->withProxyEnvironment(['https_proxy' => 'https://127.0.0.1:8057'], [], false, function () use ($client) {
+            $response = $client->request('GET', 'http://127.0.0.1:8057/302?location=https://127.0.0.1:8057/');
+
+            $this->expectException(TransportException::class);
+            $this->expectExceptionMessage(self::HTTPS_PROXY_ERROR);
+
+            $response->getStatusCode();
+        });
+    }
+
+    public function testHttpsProxyIsNotRejectedWhenNoProxyMatches()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $this->withProxyEnvironment([], [], false, function () use ($client) {
+            $response = $client->request('GET', 'http://127.0.0.1:8057/', [
+                'proxy' => 'https://127.0.0.1:8057',
+                'no_proxy' => '127.0.0.1',
+            ]);
+
+            $this->assertSame(200, $response->getStatusCode());
+        });
+    }
+
+    public function testHttpsProxyIsNotRejectedWhenCurlSupportsIt()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $this->withProxyEnvironment([], [], true, function () use ($client) {
+            $response = $client->request('GET', 'http://127.0.0.1:8057/', ['proxy' => 'https://127.0.0.1:8057']);
+            $response->cancel();
+
+            $this->addToAssertionCount(1);
+        });
+    }
+
     public function testKeepAuthorizationHeaderOnRedirectToSameHostWithConfiguredHostToIpAddressMapping()
     {
         $httpClient = $this->getHttpClient(__FUNCTION__);
@@ -129,6 +268,70 @@ class CurlHttpClientTest extends HttpClientTestCase
 
         $this->assertSame(200, $response->getStatusCode());
         $this->assertSame('/302', $response->toArray()['REQUEST_URI'] ?? null);
+    }
+
+    public function testResolveIsNotReadAsARemoval()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Cannot resolve host "-symfony.com": curl would read it as the removal of an entry.');
+
+        $client->request('GET', 'http://-symfony.com:8057/', ['resolve' => ['-symfony.com' => '127.0.0.1']]);
+    }
+
+    public function testNumericResolveIsNotReadAsARemoval()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Cannot resolve host "-5": curl would read it as the removal of an entry.');
+
+        $client->request('GET', 'http://-5:8057/', ['resolve' => ['-5' => '127.0.0.1']]);
+    }
+
+    public function testAuthNtlmWinsOverUserinfo()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+        $response = $client->request('GET', 'http://foo:bar@127.0.0.1:8057/', ['auth_ntlm' => 'user:pass']);
+
+        $this->assertMatchesRegularExpression('/^NTLM [^ ,]++$/', $response->toArray()['HTTP_AUTHORIZATION']);
+        $this->assertSame('http://127.0.0.1:8057/', $response->getInfo('url'));
+    }
+
+    /**
+     * @dataProvider provideRelativeRedirectsToGet
+     */
+    public function testRelativeRedirectToGetDropsCredentialsOnOtherOrigins(string $url, string $expectedUrl, bool $expectCredentials)
+    {
+        if (false === strpos(file_get_contents(\dirname((new \ReflectionClass(TestHttpServer::class))->getFileName()).'/Fixtures/web/index.php'), "case '/custom':")) {
+            $this->markTestSkipped('The installed symfony/http-client-contracts has no "/custom" route.');
+        }
+
+        $p = TestHttpServer::start(8067);
+
+        try {
+            $client = $this->getHttpClient(__FUNCTION__);
+            $response = $client->request('GET', $url, [
+                'auth_bearer' => 'foo',
+                'headers' => ['Cookie' => 'foo=bar'],
+            ]);
+            $body = $response->toArray();
+        } finally {
+            $p->stop();
+        }
+
+        $this->assertSame($expectedUrl, $response->getInfo('url'));
+        $this->assertSame($expectCredentials ? ['Bearer foo', 'foo=bar'] : [null, null], [$body['HTTP_AUTHORIZATION'] ?? null, $body['HTTP_COOKIE'] ?? null]);
+    }
+
+    public static function provideRelativeRedirectsToGet(): iterable
+    {
+        $seeOther = 'custom?'.http_build_query(['status' => 303, 'headers' => ['Location: /']]);
+
+        yield 'same origin' => ['http://localhost:8057/'.$seeOther, 'http://localhost:8057/', true];
+        yield 'same origin with user info' => ['http://foo:bar@localhost:8057/'.$seeOther, 'http://localhost:8057/', true];
+        yield 'other origin' => ['http://localhost:8057/custom?'.http_build_query(['status' => 302, 'headers' => ['Location: http://localhost:8067/'.$seeOther]]), 'http://localhost:8067/', false];
     }
 
     /**
@@ -157,6 +360,48 @@ class CurlHttpClientTest extends HttpClientTestCase
                 $response->getContent();
 
                 self::assertSame($expectedResult[$i], str_contains($response->getInfo('debug'), 'Re-using existing connection'));
+            }
+        }
+    }
+
+    /**
+     * Runs $test with a controlled proxy environment and a curl that pretends to support HTTPS proxies or not.
+     */
+    private function withProxyEnvironment(array $server, array $env, bool $httpsProxySupport, \Closure $test): void
+    {
+        $backup = [];
+
+        foreach (['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'no_proxy', 'NO_PROXY'] as $name) {
+            $backup[$name] = [\array_key_exists($name, $_SERVER) ? $_SERVER[$name] : null, getenv($name, true)];
+            unset($_SERVER[$name]);
+            putenv($name);
+        }
+
+        foreach ($server as $name => $value) {
+            $_SERVER[$name] = $value;
+        }
+
+        foreach ($env as $name => $value) {
+            putenv($name.'='.$value);
+        }
+
+        $curlVersion = CurlClientState::$curlVersion ?? curl_version();
+        $httpsProxyFeature = \defined('CURL_VERSION_HTTPS_PROXY') ? \CURL_VERSION_HTTPS_PROXY : 1 << 21;
+        CurlClientState::$curlVersion = ['features' => $httpsProxySupport ? $curlVersion['features'] | $httpsProxyFeature : $curlVersion['features'] & ~$httpsProxyFeature] + $curlVersion;
+
+        try {
+            $test();
+        } finally {
+            CurlClientState::$curlVersion = $curlVersion;
+
+            foreach ($backup as $name => [$serverValue, $envValue]) {
+                if (null === $serverValue) {
+                    unset($_SERVER[$name]);
+                } else {
+                    $_SERVER[$name] = $serverValue;
+                }
+
+                false === $envValue ? putenv($name) : putenv($name.'='.$envValue);
             }
         }
     }

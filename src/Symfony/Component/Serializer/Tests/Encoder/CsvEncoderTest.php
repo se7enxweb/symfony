@@ -13,6 +13,7 @@ namespace Symfony\Component\Serializer\Tests\Encoder;
 
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Serializer\Encoder\CsvEncoder;
+use Symfony\Component\Serializer\Exception\NotEncodableValueException;
 use Symfony\Component\Serializer\Exception\UnexpectedValueException;
 
 /**
@@ -319,6 +320,25 @@ CSV
             , $this->encoder->encode(['=1+2\'" ;,=1+2'], 'csv'));
     }
 
+    public function testEncodeFormulasInHeaders()
+    {
+        $this->encoder = new CsvEncoder([CsvEncoder::ESCAPE_FORMULAS_KEY => true]);
+
+        $this->assertSame(<<<'CSV'
+'=1+2,a.=3,'-b
+1,2,3
+
+CSV
+            , $this->encoder->encode([['=1+2' => 1, 'a' => ['=3' => 2], '-b' => 3]], 'csv'));
+
+        $this->assertSame(<<<'CSV'
+'@c,d
+,
+
+CSV
+            , $this->encoder->encode([[]], 'csv', [CsvEncoder::HEADERS_KEY => ['@c', 'd']]));
+    }
+
     public function testDoNotEncodeFormulas()
     {
         $this->assertSame(<<<'CSV'
@@ -576,6 +596,73 @@ a,b
 c,d
 CSV
             , 'csv'));
+    }
+
+    public function testDecodeOverlappingHeaders()
+    {
+        $this->assertSame(
+            [['contact' => ['name' => 'Alice', 'email' => 'alice@example.com'], 'location' => 'France']],
+            $this->encoder->decode("contact,contact.name,contact.email,location.city,location\nSales,Alice,alice@example.com,Paris,France\n", 'csv')
+        );
+    }
+
+    public function testDecodeOverlappingNumericHeaders()
+    {
+        $this->assertSame(
+            [
+                ['labels' => [9 => 'east']],
+                ['labels' => [9 => 'west']],
+                ['labels' => [9 => '']],
+            ],
+            $this->encoder->decode("labels,labels.9\nname,east\n,west\nname,\n", 'csv')
+        );
+    }
+
+    public function testDecodeHeadersNestedUpToTheMaximumDepth()
+    {
+        $item = 'a';
+        for ($i = 0; $i < 512; ++$i) {
+            $item = ['k' => $item];
+        }
+
+        $this->assertSame([$item], $this->encoder->decode(str_repeat('k.', 511)."k\na\n", 'csv'));
+    }
+
+    public function testDecodeRejectsHeadersNestedDeeperThanTheMaximumDepth()
+    {
+        $this->expectException(NotEncodableValueException::class);
+        $this->expectExceptionMessage('CSV headers cannot be nested more than 512 levels deep.');
+
+        $this->encoder->decode('foo,'.str_repeat('k.', 512)."k\na,b\n", 'csv');
+    }
+
+    public function testDecodeNestedHeadersOnManyRows()
+    {
+        $rows = $this->encoder->decode("a.b.c,a.b.d,e.f.g,h\n".str_repeat(",,,\n", 10000), 'csv');
+
+        $this->assertCount(10000, $rows);
+        $this->assertSame(['a' => ['b' => ['c' => '', 'd' => '']], 'e' => ['f' => ['g' => '']], 'h' => ''], $rows[9999]);
+    }
+
+    public function testDecodeRejectsRowsCreatingTooManyArraysForTheSizeOfTheData()
+    {
+        $this->expectException(NotEncodableValueException::class);
+        $this->expectExceptionMessage('CSV headers are nested too deeply for the size of the data.');
+
+        $this->encoder->decode(str_repeat('k.', 511)."k\n".str_repeat(str_repeat('a', 39)."\n", 100), 'csv');
+    }
+
+    public function testDecodeRejectsRowsWalkingTooManyLevelsForTheSizeOfTheData()
+    {
+        $this->expectException(NotEncodableValueException::class);
+        $this->expectExceptionMessage('CSV headers are nested too deeply for the size of the data.');
+
+        $headers = [];
+        for ($i = 0; $i < 64; ++$i) {
+            $headers[] = str_repeat('k.', 63).$i;
+        }
+
+        $this->encoder->decode(implode(',', $headers)."\n".str_repeat(str_repeat(',', 63)."\n", 100), 'csv');
     }
 
     public function testDecodeCustomSettings()

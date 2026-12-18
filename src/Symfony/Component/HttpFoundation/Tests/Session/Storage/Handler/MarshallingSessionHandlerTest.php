@@ -38,6 +38,25 @@ class MarshallingSessionHandlerTest extends TestCase
         $this->handler = $this->createMock(AbstractSessionHandler::class);
     }
 
+    /**
+     * @requires PHP 7.4
+     */
+    public function testCannotBeSerialized()
+    {
+        $this->expectException(\BadMethodCallException::class);
+        $this->expectExceptionMessage('Cannot serialize '.MarshallingSessionHandler::class);
+
+        serialize(new MarshallingSessionHandler($this->handler, $this->marshaller));
+    }
+
+    public function testCannotBeUnserialized()
+    {
+        $this->expectException(\BadMethodCallException::class);
+        $this->expectExceptionMessage('Cannot unserialize '.MarshallingSessionHandler::class);
+
+        (new MarshallingSessionHandler($this->handler, $this->marshaller))->__unserialize([]);
+    }
+
     public function testOpen()
     {
         $marshallingSessionHandler = new MarshallingSessionHandler($this->handler, $this->marshaller);
@@ -91,6 +110,19 @@ class MarshallingSessionHandlerTest extends TestCase
         $this->assertEquals('unmarshalled_data', $result);
     }
 
+    public function testReadReturnsEmptyStringWhenUnmarshallingFails()
+    {
+        $marshallingSessionHandler = new MarshallingSessionHandler($this->handler, $this->marshaller);
+
+        $this->handler->expects($this->once())->method('read')->with('session_id')
+            ->willReturn('data');
+        $this->marshaller->expects($this->once())->method('unmarshall')->with('data')
+            ->willThrowException(new \DomainException('Failed to decrypt value.'))
+        ;
+
+        $this->assertSame('', $marshallingSessionHandler->read('session_id'));
+    }
+
     public function testWrite()
     {
         $marshallingSessionHandler = new MarshallingSessionHandler($this->handler, $this->marshaller);
@@ -120,9 +152,41 @@ class MarshallingSessionHandlerTest extends TestCase
     {
         $marshallingSessionHandler = new MarshallingSessionHandler($this->handler, $this->marshaller);
 
-        $this->handler->expects($this->once())->method('updateTimestamp')
-            ->with('session_id', 'data')->willReturn(true);
+        $this->marshaller->expects($this->once())->method('marshall')
+            ->with(['data' => 'data'], [])
+            ->willReturn(['data' => 'marshalled_data']);
 
-        $marshallingSessionHandler->updateTimestamp('session_id', 'data');
+        $this->handler->expects($this->once())->method('updateTimestamp')
+            ->with('session_id', 'marshalled_data')->willReturn(true);
+
+        $this->assertTrue($marshallingSessionHandler->updateTimestamp('session_id', 'data'));
+    }
+
+    public function testUpdateTimestampDoesNotMarshallEmptyData()
+    {
+        $marshallingSessionHandler = new MarshallingSessionHandler($this->handler, $this->marshaller);
+
+        $this->marshaller->expects($this->never())->method('marshall');
+
+        $this->handler->expects($this->once())->method('updateTimestamp')
+            ->with('session_id', '')->willReturn(true);
+
+        $this->assertTrue($marshallingSessionHandler->updateTimestamp('session_id', ''));
+    }
+
+    public function testUpdateTimestampDoesNotMarshallIgbinaryEmptyData()
+    {
+        if (!\function_exists('igbinary_serialize')) {
+            $this->markTestSkipped('The "igbinary" extension is required.');
+        }
+
+        $marshallingSessionHandler = new MarshallingSessionHandler($this->handler, $this->marshaller);
+
+        $this->marshaller->expects($this->never())->method('marshall');
+
+        $this->handler->expects($this->once())->method('updateTimestamp')
+            ->with('session_id', igbinary_serialize([]))->willReturn(true);
+
+        $this->assertTrue($marshallingSessionHandler->updateTimestamp('session_id', igbinary_serialize([])));
     }
 }

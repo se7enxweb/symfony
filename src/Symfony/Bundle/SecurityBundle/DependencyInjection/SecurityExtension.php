@@ -51,6 +51,8 @@ use Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface;
 use Symfony\Component\Security\Core\User\UserProviderInterface;
 use Symfony\Component\Security\Http\Authenticator\Debug\TraceableAuthenticatorManagerListener;
 use Symfony\Component\Security\Http\Event\CheckPassportEvent;
+use Symfony\Component\Security\Http\Event\LogoutEvent;
+use Symfony\Component\Security\Http\Event\TokenDeauthenticatedEvent;
 
 /**
  * SecurityExtension.
@@ -60,6 +62,9 @@ use Symfony\Component\Security\Http\Event\CheckPassportEvent;
  */
 class SecurityExtension extends Extension implements PrependExtensionInterface
 {
+    // the authenticators that never create a remember-me cookie
+    private const AUTHENTICATORS_WITHOUT_REMEMBER_ME = ['anonymous', 'http_basic', 'http_basic_ldap', 'login_throttling', 'remember_me', 'remote_user', 'x509'];
+
     private $requestMatchers = [];
     private $expressions = [];
     private $contextListeners = [];
@@ -250,8 +255,8 @@ class SecurityExtension extends Extension implements PrependExtensionInterface
             );
 
             $attributes = $access['roles'];
-            if ($access['allow_if']) {
-                $attributes[] = $this->createExpression($container, $access['allow_if']);
+            if (null !== $access['allow_if'] && '' !== $access['allow_if']) {
+                $attributes[] = $this->createExpression($container, (string) $access['allow_if']);
             }
 
             $emptyAccess = 0 === \count(array_filter($access));
@@ -312,10 +317,14 @@ class SecurityExtension extends Extension implements PrependExtensionInterface
 
         // load firewall map
         $mapDef = $container->getDefinition('security.firewall.map');
-        $map = $authenticationProviders = $contextRefs = [];
+        $map = $authenticationProviders = $contextRefs = $firewallsByContext = [];
         foreach ($firewalls as $name => $firewall) {
             if (isset($firewall['user_checker']) && 'security.user_checker' !== $firewall['user_checker']) {
                 $customUserChecker = true;
+            }
+
+            if ($firewall['security'] && !$firewall['stateless']) {
+                $firewallsByContext[$firewall['context'] ?? $name][] = $name;
             }
 
             $configId = 'security.firewall.map.config.'.$name;
@@ -335,6 +344,24 @@ class SecurityExtension extends Extension implements PrependExtensionInterface
 
             $contextRefs[$contextId] = new Reference($contextId);
             $map[$contextId] = $matcher;
+        }
+
+        // the firewalls of a context use the same token, so ending it on any of them clears all the remember-me cookies of the context
+        foreach ($firewallsByContext as $names) {
+            foreach ($names as $name) {
+                foreach (array_diff($names, [$name]) as $otherName) {
+                    if ($container->hasDefinition($rememberMeListenerId = 'security.listener.remember_me.'.$name)) {
+                        $container->getDefinition($rememberMeListenerId)
+                            ->addTag('kernel.event_listener', ['dispatcher' => 'security.event_dispatcher.'.$otherName, 'event' => LogoutEvent::class, 'method' => 'clearCookie'])
+                            ->addTag('kernel.event_listener', ['dispatcher' => 'security.event_dispatcher.'.$otherName, 'event' => TokenDeauthenticatedEvent::class, 'method' => 'clearCookie']);
+                    }
+
+                    if ($container->hasDefinition($rememberMeListenerId = 'security.logout.listener.remember_me.'.$name)) {
+                        $container->getDefinition($rememberMeListenerId)
+                            ->addTag('kernel.event_listener', ['dispatcher' => 'security.event_dispatcher.'.$otherName, 'event' => LogoutEvent::class, 'method' => 'onLogout']);
+                    }
+                }
+            }
         }
 
         $container->setAlias('security.firewall.context_locator', (string) ServiceLocatorTagPass::register($container, $contextRefs));
@@ -369,7 +396,7 @@ class SecurityExtension extends Extension implements PrependExtensionInterface
         $matcher = null;
         if (isset($firewall['request_matcher'])) {
             $matcher = new Reference($firewall['request_matcher']);
-        } elseif (isset($firewall['pattern']) || isset($firewall['host'])) {
+        } elseif (isset($firewall['pattern']) || isset($firewall['host']) || !empty($firewall['methods'])) {
             $pattern = $firewall['pattern'] ?? null;
             $host = $firewall['host'] ?? null;
             $methods = $firewall['methods'] ?? [];
@@ -473,6 +500,10 @@ class SecurityExtension extends Extension implements PrependExtensionInterface
             // add session logout listener
             if (true === $firewall['logout']['invalidate_session'] && false === $firewall['stateless']) {
                 $container->setDefinition('security.logout.listener.session.'.$id, new ChildDefinition('security.logout.listener.session'))
+                    ->addTag('kernel.event_subscriber', ['dispatcher' => $firewallEventDispatcherId]);
+            } elseif (false === $firewall['stateless']) {
+                $container->setDefinition('security.logout.listener.session.'.$id, new ChildDefinition('security.logout.listener.session'))
+                    ->addArgument(false)
                     ->addTag('kernel.event_subscriber', ['dispatcher' => $firewallEventDispatcherId]);
             }
 
@@ -584,6 +615,9 @@ class SecurityExtension extends Extension implements PrependExtensionInterface
 
         $container->setAlias('security.user_checker.'.$id, new Alias($firewall['user_checker'], false));
 
+        $userCheckerLocator = $container->getDefinition('security.user_checker_locator');
+        $userCheckerLocator->replaceArgument(0, array_merge($userCheckerLocator->getArgument(0), [$id => new ServiceClosureArgument(new Reference('security.user_checker.'.$id))]));
+
         foreach ($this->getSortedFactories() as $factory) {
             $key = str_replace('-', '_', $factory->getKey());
             if ('custom_authenticators' !== $key && \array_key_exists($key, $firewall)) {
@@ -689,6 +723,10 @@ class SecurityExtension extends Extension implements PrependExtensionInterface
             $container->getDefinition($contextListenerId)->addTag('security.remember_me_aware', ['id' => $id, 'provider' => 'none']);
         }
 
+        if ('remember_me' === $factoryKey && $this->authenticatorManagerEnabled && $providerIds && !isset($firewall['remember_me']['service']) && null !== $userProvider = $this->getRememberMeUserProvider($id, $firewall, $defaultProvider, $providerIds)) {
+            return $userProvider;
+        }
+
         if ($defaultProvider) {
             return $defaultProvider;
         }
@@ -712,6 +750,31 @@ class SecurityExtension extends Extension implements PrependExtensionInterface
         }
 
         throw new InvalidConfigurationException(sprintf('Not configuring explicitly the provider for the "%s" %s on "%s" firewall is ambiguous as there is more than one registered provider.', $factoryKey, $this->authenticatorManagerEnabled ? 'authenticator' : 'listener', $id));
+    }
+
+    private function getRememberMeUserProvider(string $id, array $firewall, ?string $defaultProvider, array $providerIds): ?string
+    {
+        $providers = [];
+        foreach ($this->getSortedFactories() as $factory) {
+            $key = str_replace('-', '_', $factory->getKey());
+            if (!isset($firewall[$key]) || \in_array($key, self::AUTHENTICATORS_WITHOUT_REMEMBER_ME, true)) {
+                continue;
+            }
+
+            if (isset($firewall[$key]['provider'])) {
+                $providers[$key] = $providerIds[str_replace('-', '_', $firewall[$key]['provider'])] ?? null;
+            } else {
+                // custom authenticators load their users from all the providers when the firewall has none
+                $providers[$key] = $defaultProvider ?? ('custom_authenticators' === $key ? 'security.user_providers' : null);
+            }
+        }
+
+        $providers = array_filter($providers);
+        if (1 < \count(array_unique($providers))) {
+            throw new InvalidConfigurationException(sprintf('Remember-me on firewall "%s" needs the "%s" authenticators to use the same user provider.', $id, implode('", "', array_keys($providers))));
+        }
+
+        return $providers ? reset($providers) : null;
     }
 
     private function createEncoders(array $encoders, ContainerBuilder $container)
