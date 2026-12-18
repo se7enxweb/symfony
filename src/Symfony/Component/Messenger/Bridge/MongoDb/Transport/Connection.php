@@ -68,7 +68,7 @@ class Connection
     private static function driverInfo(): array
     {
         try {
-            $version = (class_exists(InstalledVersions::class) ? InstalledVersions::getPrettyVersion('symfony/mongodb-messenger') : null) ?? 'unknown';
+            $version = (class_exists(InstalledVersions::class) ? InstalledVersions::getPrettyVersion('symfony/mongodb-messenger') ?? (InstalledVersions::isInstalled('se7enxweb/synergy') ? InstalledVersions::getPrettyVersion('se7enxweb/synergy') : null) : null) ?? 'unknown';
         } catch (\OutOfBoundsException) {
             $version = 'unknown';
         }

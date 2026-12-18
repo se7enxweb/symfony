@@ -384,7 +384,7 @@ class MongoDbStore implements PersistingStoreInterface
     private static function addDriverInfo(array $driverOptions): array
     {
         try {
-            $version = (class_exists(InstalledVersions::class) ? InstalledVersions::getPrettyVersion('symfony/lock') : null) ?? 'unknown';
+            $version = (class_exists(InstalledVersions::class) ? InstalledVersions::getPrettyVersion('symfony/lock') ?? (InstalledVersions::isInstalled('se7enxweb/synergy') ? InstalledVersions::getPrettyVersion('se7enxweb/synergy') : null) : null) ?? 'unknown';
         } catch (\OutOfBoundsException) {
             $version = 'unknown';
         }

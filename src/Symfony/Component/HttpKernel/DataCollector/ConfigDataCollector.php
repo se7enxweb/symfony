@@ -59,7 +59,7 @@ class ConfigDataCollector extends DataCollector implements LateDataCollectorInte
         $xdebugMode = getenv('XDEBUG_MODE') ?: \ini_get('xdebug.mode');
 
         $this->data += [
-            'symfony_version' => class_exists(InstalledVersions::class) ? InstalledVersions::getPrettyVersion('symfony/http-kernel') ?? InstalledVersions::getPrettyVersion('symfony/symfony') : Kernel::MAJOR_VERSION.'.'.Kernel::MINOR_VERSION,
+            'symfony_version' => class_exists(InstalledVersions::class) ? InstalledVersions::getPrettyVersion('symfony/http-kernel') ?? InstalledVersions::getPrettyVersion('symfony/symfony') ?? (InstalledVersions::isInstalled('se7enxweb/synergy') ? InstalledVersions::getPrettyVersion('se7enxweb/synergy') : null) ?? Kernel::VERSION : Kernel::MAJOR_VERSION.'.'.Kernel::MINOR_VERSION,
             'symfony_minor_version' => \sprintf('%s.%s', Kernel::MAJOR_VERSION, Kernel::MINOR_VERSION),
             'symfony_lts' => 4 === Kernel::MINOR_VERSION,
             'symfony_state' => $this->determineSymfonyState(),
