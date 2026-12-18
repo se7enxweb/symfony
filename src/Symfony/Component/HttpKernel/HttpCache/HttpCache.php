@@ -15,6 +15,7 @@
 
 namespace Symfony\Component\HttpKernel\HttpCache;
 
+use Symfony\Component\HttpFoundation\HeaderBag;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
@@ -504,7 +505,7 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
 
         if ($this->isPrivateRequest($request) && !$response->headers->hasCacheControlDirective('public')) {
             $response->setPrivate();
-        } elseif ($this->options['default_ttl'] > 0 && null === $response->getTtl() && !$response->headers->getCacheControlDirective('must-revalidate')) {
+        } elseif ($this->options['default_ttl'] > 0 && null === $response->getTtl() && !$response->headers->getCacheControlDirective('must-revalidate') && !$this->isExplicitlyPrivate($response)) {
             $response->setTtl($this->options['default_ttl']);
         }
 
@@ -659,6 +660,21 @@ class HttpCache implements HttpKernelInterface, TerminableInterface
         }
 
         return false;
+    }
+
+    /**
+     * Checks if the Response was marked as private, as opposed to the "private"
+     * directive that ResponseHeaderBag adds when no other directive says so.
+     *
+     * @return bool
+     */
+    private function isExplicitlyPrivate(Response $response)
+    {
+        $isPrivate = \Closure::bind(function () {
+            return isset($this->cacheControl['private']);
+        }, $response->headers, HeaderBag::class);
+
+        return $isPrivate();
     }
 
     /**
