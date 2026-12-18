@@ -517,6 +517,17 @@ class PdoSessionHandler extends AbstractSessionHandler
                     $dsn .= 'dbname='.$dbName.';';
                 }
 
+                if ('pgsql' === $driver && isset($params['query']) && '' !== $params['query']) {
+                    $queryParams = [];
+                    parse_str($params['query'], $queryParams);
+
+                    foreach (['sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'sslcrl', 'gssencmode'] as $option) {
+                        if (isset($queryParams[$option]) && \is_string($queryParams[$option]) && '' !== $queryParams[$option]) {
+                            $dsn .= $option.'='.$queryParams[$option].';';
+                        }
+                    }
+                }
+
                 return $dsn;
 
             case 'sqlite':
