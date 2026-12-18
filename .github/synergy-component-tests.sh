@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Runs the PHPUnit suite of one component, bridge or bundle of this tree.
+# Every symfony/* package the suite needs comes from this checkout (path
+# repositories at <branch>.x-dev), never from Packagist, so the suite tests
+# the code of this branch. Failures listed in .github/known-failures/ are
+# reported but allowed; any other failure fails the job.
+# Usage: .github/synergy-component-tests.sh Component/HttpFoundation
+set -euo pipefail
+
+component="$1"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dir="$root/src/Symfony/$component"
+work="${RUNNER_TEMP:-$root/.ci}"
+bridge_dir="$work/phpunit-bridge"
+known="$root/.github/known-failures/${component//\//-}.txt"
+
+kernel="$root/src/Symfony/Component/HttpKernel/Kernel.php"
+major="$(sed -n 's/.*const MAJOR_VERSION = \([0-9]*\);.*/\1/p' "$kernel")"
+minor="$(sed -n 's/.*const MINOR_VERSION = \([0-9]*\);.*/\1/p' "$kernel")"
+branch="$major.$minor"
+
+# Composer guesses <branch>.x-dev for every path package from the branch name.
+git -C "$root" checkout -q -B "$branch"
+
+if [ "$major" -ge 7 ]; then phpunit_version="${SYMFONY_PHPUNIT_VERSION:-11.5}"; else phpunit_version="${SYMFONY_PHPUNIT_VERSION:-9.6}"; fi
+
+mkdir -p "$work"
+if [ ! -x "$bridge_dir/vendor/bin/simple-phpunit" ]; then
+    mkdir -p "$bridge_dir"
+    composer --working-dir="$bridge_dir" require --no-interaction --no-progress "symfony/phpunit-bridge:^7.4"
+fi
+
+cd "$dir"
+composer config minimum-stability dev
+composer config prefer-stable true
+composer config audit.block-insecure false 2>/dev/null || true
+i=0
+for pattern in 'src/Symfony/Component/*' 'src/Symfony/Bridge/*' 'src/Symfony/Bundle/*' 'src/Symfony/Component/Security/*' 'src/Symfony/Component/*/Bridge/*'; do
+    i=$((i + 1))
+    composer config "repositories.local$i" "{\"type\": \"path\", \"url\": \"$root/$pattern\", \"options\": {\"symlink\": true}}"
+done
+COMPOSER_ROOT_VERSION="$branch.x-dev" composer update --no-interaction --no-progress --prefer-dist
+
+export SYMFONY_PHPUNIT_VERSION="$phpunit_version"
+export SYMFONY_PHPUNIT_DIR="$bridge_dir/.phpunit"
+export SYMFONY_DEPRECATIONS_HELPER=disabled
+
+junit="$work/junit-${component//\//-}.xml"
+status=0
+"$bridge_dir/vendor/bin/simple-phpunit" --colors=never --log-junit "$junit" || status=$?
+if [ "$status" -eq 0 ]; then
+    exit 0
+fi
+if [ ! -s "$junit" ]; then
+    echo "PHPUnit exited with $status and wrote no report." >&2
+    exit "$status"
+fi
+python3 "$root/.github/synergy-check-known-failures.py" "$junit" "$known"
