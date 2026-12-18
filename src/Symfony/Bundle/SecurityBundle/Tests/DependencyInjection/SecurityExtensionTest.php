@@ -146,6 +146,24 @@ class SecurityExtensionTest extends TestCase
         $this->assertSame(['stateless_firewall'], $definition->getArgument(2));
     }
 
+    public function testRememberMeUsesTheFirewallSessionStrategy()
+    {
+        $container = $this->getRawContainer();
+        $container->loadFromExtension('security', [
+            'providers' => ['default' => ['id' => 'foo']],
+            'firewalls' => [
+                'main' => ['pattern' => '^/', 'form_login' => null, 'remember_me' => ['secret' => 'TheSecret'], 'logout_on_user_change' => true],
+                'api' => ['pattern' => '^/', 'stateless' => true, 'form_login' => null, 'remember_me' => ['secret' => 'TheSecret'], 'logout_on_user_change' => true],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertSame('security.authentication.session_strategy.main', (string) $container->getDefinition('security.authentication.listener.rememberme.main')->getArgument(6));
+        $this->assertSame('security.authentication.session_strategy.api', (string) $container->getDefinition('security.authentication.listener.rememberme.api')->getArgument(6));
+        $this->assertSame('security.authentication.session_strategy_noop', (string) $container->getAlias('security.authentication.session_strategy.api'));
+    }
+
     public function testGuardHandlerIsPassedTheUserCheckersOfTheFirewalls()
     {
         $container = $this->getRawContainer();

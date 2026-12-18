@@ -284,6 +284,61 @@ class RememberMeListenerTest extends TestCase
         $listener->handle($event);
     }
 
+    public function testSessionStrategyIsCalledWhenThePreviousSessionWasSaved()
+    {
+        list($listener, $tokenStorage, $service, $manager, , , $sessionStrategy) = $this->getListener(false, true, true);
+
+        $tokenStorage
+            ->expects($this->any())
+            ->method('getToken')
+            ->willReturn(null)
+        ;
+
+        $token = $this->getMockBuilder('Symfony\Component\Security\Core\Authentication\Token\TokenInterface')->getMock();
+        $service
+            ->expects($this->once())
+            ->method('autoLogin')
+            ->willReturn($token)
+        ;
+
+        $manager
+            ->expects($this->once())
+            ->method('authenticate')
+            ->willReturn($token)
+        ;
+
+        $session = $this->getMockBuilder('Symfony\Component\HttpFoundation\Session\SessionInterface')->getMock();
+        $session
+            ->expects($this->any())
+            ->method('isStarted')
+            ->willReturn(false)
+        ;
+        $session
+            ->expects($this->any())
+            ->method('getName')
+            ->willReturn('MOCKSESSID')
+        ;
+
+        $request = new Request();
+        $request->cookies->set('MOCKSESSID', 'foo');
+        $request->setSession($session);
+
+        $event = $this->getGetResponseEvent();
+        $event
+            ->expects($this->any())
+            ->method('getRequest')
+            ->willReturn($request)
+        ;
+
+        $sessionStrategy
+            ->expects($this->once())
+            ->method('onAuthentication')
+            ->with($request, $token)
+        ;
+
+        $listener->handle($event);
+    }
+
     public function testSessionIsMigratedByDefault()
     {
         list($listener, $tokenStorage, $service, $manager) = $this->getListener(false, true, false);
