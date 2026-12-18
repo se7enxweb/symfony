@@ -168,7 +168,7 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
                         continue;
                     }
 
-                    if (!isset($arr[$headers[$i][$j]])) {
+                    if (!isset($arr[$headers[$i][$j]]) || !\is_array($arr[$headers[$i][$j]])) {
                         if (0 > --$arrayBudget) {
                             throw new NotEncodableValueException('CSV headers are nested too deeply for the size of the data.');
                         }
