@@ -233,6 +233,23 @@ class UrlGenerator implements UrlGeneratorInterface, ConfigurableRequirementsInt
                         return null;
                     }
 
+                    // characters that are forbidden in a host, or that IDNA maps to ".", can change which host the URL points to
+                    // only IPv6 literals like "[::1]" can contain some of them
+                    $value = isset($mergedParams[$token[3]]) ? (string) $mergedParams[$token[3]] : '';
+                    if (preg_match('/[\x00-\x20#%\/:<>?@\[\\\\\]^|\x7F]|\xE3\x80\x82|\xEF\xBC\x8E|\xEF\xBD\xA1/', $value) && !('[' === substr($value, 0, 1) && ']' === substr($value, -1) && filter_var(substr($value, 1, -1), \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV6))) {
+                        $hostMessage = 'Parameter "{parameter}" for route "{route}" must not contain characters that are forbidden in a host ("{given}" given) to generate a corresponding URL.';
+
+                        if ($this->strictRequirements) {
+                            throw new InvalidParameterException(strtr($hostMessage, ['{parameter}' => $token[3], '{route}' => $name, '{given}' => $mergedParams[$token[3]]]));
+                        }
+
+                        if ($this->logger) {
+                            $this->logger->error($hostMessage, ['parameter' => $token[3], 'route' => $name, 'given' => $mergedParams[$token[3]]]);
+                        }
+
+                        return null;
+                    }
+
                     $routeHost = $token[1].$mergedParams[$token[3]].$routeHost;
                 } else {
                     $routeHost = $token[1].$routeHost;
