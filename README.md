@@ -1,109 +1,84 @@
-<p align="center"><a href="https://symfony.com" target="_blank">
-    <img src="https://symfony.com/logos/symfony_dynamic_01.svg" alt="Symfony Logo">
-</a></p>
+7x Synergy 7.4
+===============
 
-[Symfony][1] is a **PHP framework** for web and console applications and a set
-of reusable **PHP components**. Symfony is used by thousands of web
-applications and most of the [popular PHP projects][2].
+**7x Synergy is the PHP Framework maintained by 7x to continue the tradition of excellence.**
+
+7x Synergy is the framework of the Exponential platform, maintained by [7x](https://se7enx.com). It carries the
+Symfony framework forward line by line, with security fixes and support for current PHP versions, so that
+applications built on Symfony keep running on supported, patched code.
+
+This is the **7.4** branch: Synergy 7.4, the Symfony 7.4 API.
+
+A drop-in for symfony/symfony
+-----------------------------
+
+* **Same namespaces.** The PHP namespace is `Symfony\`. Components, bundles, configuration keys, service ids and
+  console commands are the ones of Symfony 7.4. Switching an application to Synergy changes no code.
+* **Same packages.** The Composer package `se7enxweb/synergy` replaces `symfony/symfony`, every `symfony/*`
+  component of this line and the earlier name `se7enxweb/symfony`, all at its own version. Anything that requires
+  `symfony/http-kernel`, `symfony/console` and the rest is satisfied by Synergy.
 
 Installation
 ------------
 
-* [Install Symfony][4] with Composer (see [requirements details][3]).
-* Symfony follows the [semantic versioning][5] strictly, publishes "Long Term
-  Support" (LTS) versions and has a [release process][6] that is predictable and
-  business-friendly.
+```bash
+composer require se7enxweb/synergy:"7.4.*"
+```
 
-Sponsor
--------
+If your project requires `symfony/symfony`, replace that line with `se7enxweb/synergy`. Projects that still require
+`se7enxweb/symfony` keep installing and updating: every version published under that name stays available, and
+Synergy replaces it.
 
-Symfony 7.4 is backed by:
+Requirements: PHP >=8.2; CI tests PHP 8.4, 8.5 and 8.6.
 
-- [SensioLabs][27]
-- [Private Packagist][28]
-- [redirection.io][29]
-- [JoliCode][30]
+Maintained lines
+----------------
 
-As the creator of Symfony, **SensioLabs** supports companies using Symfony,
-with an offering encompassing consultancy, expertise, services, training, and
-technical assistance to ensure the success of web application development projects.
+| Line | Branch | PHP | Status |
+| ---- | ------ | --- | ------ |
+| Synergy 8.3 | `8.3` | 8.4 to 8.6 | maintained, follows Symfony 8.3 |
+| Synergy 8.2 | `8.2` | 8.4 to 8.6 | maintained, follows Symfony 8.2 |
+| Synergy 8.1 | `8.1` | 8.4 to 8.6 | maintained, follows Symfony 8.1 |
+| Synergy 8.0 | `8.0` | 8.4 to 8.6 | maintained, follows Symfony 8.0 |
+| Synergy 7.4 LTS | `7.4` | 8.2 to 8.6 | maintained, follows Symfony 7.4 |
+| Synergy 6.4 LTS | `6.4` | 8.1 to 8.6 | maintained, follows Symfony 6.4 |
+| Synergy 5.4 LTS | `5.4` | 7.2.5 to 8.6 | maintained by 7x, security fixes backported |
+| Synergy 3.4 LTS | `3.4` | 5.5.9 and newer (CI: 8.0 to 8.4) | maintained by 7x, security fixes backported; under Exponential 6 and the Exponential Platform 2.5 |
 
-**Private Packagist** is a fast, reliable, and secure Composer repository for your
-private packages. It mirrors all your open-source dependencies for better
-availability and monitors them for security vulnerabilities.
+The other branches of this repository (2.0 to 2.8, 3.0 to 3.3, 4.x, 5.0 to 5.3, 6.0 to 6.3, 7.0 to 7.3) are
+archived: they are kept for history and receive no changes.
 
-**redirection.io** logs all your website’s HTTP traffic, and lets you fix errors with
-redirect rules in seconds. Give your marketing, SEO and IT teams the right tool to
-manage your website traffic efficiently!
+Security
+--------
 
-**JoliCode** is a team of passionate developers and open-source lovers, with a
-strong expertise in PHP & Symfony technologies. They can help you build your projects
-using state-of-the-art practices.
+7x follows the security advisories published for Symfony and for the libraries Synergy depends on. Every fix that
+applies to a maintained line is backported to it with its tests, also on lines whose upstream support has ended,
+and released as the next version of that line. A published tag is never changed: a fix always arrives as a new
+version.
 
-Help Symfony by [sponsoring][31] its development!
+Report a vulnerability privately to security@se7enx.com, not in the public issue tracker. See
+[SECURITY.md](.github/SECURITY.md).
 
-Documentation
--------------
+Synergy and Symfony
+-------------------
 
-* Read the [Getting Started guide][7] if you are new to Symfony.
-* Try the [Symfony Demo application][23] to learn Symfony in practice.
-* Discover Symfony ecosystem in detail with [Symfony The Fast Track][26].
-* Master Symfony with the [Guides and Tutorials][8], the [Components docs][9]
-  and the [Best Practices][10] reference.
+Synergy is a fork of [Symfony](https://symfony.com), created by Fabien Potencier and developed by the
+[Symfony contributors](https://symfony.com/contributors), with development sponsored by SensioLabs. The lines that
+follow upstream (6.4 and newer) are kept in step with Symfony's own branches; the 3.4 and 5.4 lines are maintained
+by 7x beyond upstream's support period. All of the upstream work keeps its credit and its license. Symfony is a
+trademark of Symfony SAS; 7x Synergy is an independent project and is not endorsed by Symfony SAS.
 
-Community
----------
+7x Synergy is released under the MIT license, the same as Symfony. See [LICENSE](LICENSE).
 
-* [Join the Symfony Community][11] and meet other members at the [Symfony events][12].
-* [Get Symfony support][13] on GitHub Discussions, Slack, etc.
-* Follow us on [GitHub][14], [Twitter][15] and [Facebook][16].
-* Read our [Code of Conduct][24] and meet the [CARE Team][25].
+Documentation and support
+-------------------------
+
+* Symfony's documentation applies to Synergy unchanged: https://symfony.com/doc
+* Exponential and 7x documentation: https://doc.exponential.earth
+* Support, hosting and services from 7x: https://se7enx.com
 
 Contributing
 ------------
 
-Symfony is an Open Source, community-driven project with thousands of
-[contributors][19]. Join them [contributing code][17] or [contributing documentation][18].
-
-Security Issues
----------------
-
-If you discover a security vulnerability within Symfony, please follow our
-[disclosure procedure][20].
-
-About Us
---------
-
-Symfony development is led by the [Symfony Core Team][22]
-and supported by [Symfony contributors][19].
-
-[1]: https://symfony.com
-[2]: https://symfony.com/projects
-[3]: https://symfony.com/doc/current/reference/requirements.html
-[4]: https://symfony.com/doc/current/setup.html
-[5]: https://semver.org
-[6]: https://symfony.com/doc/current/contributing/community/releases.html
-[7]: https://symfony.com/doc/current/page_creation.html
-[8]: https://symfony.com/doc/current/index.html
-[9]: https://symfony.com/doc/current/components/index.html
-[10]: https://symfony.com/doc/current/best_practices/index.html
-[11]: https://symfony.com/community
-[12]: https://symfony.com/events/
-[13]: https://symfony.com/support
-[14]: https://github.com/symfony
-[15]: https://twitter.com/symfony
-[16]: https://www.facebook.com/SymfonyFramework/
-[17]: https://symfony.com/doc/current/contributing/code/index.html
-[18]: https://symfony.com/doc/current/contributing/documentation/index.html
-[19]: https://symfony.com/contributors
-[20]: https://symfony.com/security
-[22]: https://symfony.com/doc/current/contributing/code/core_team.html
-[23]: https://github.com/symfony/symfony-demo
-[24]: https://symfony.com/coc
-[25]: https://symfony.com/doc/current/contributing/code_of_conduct/care_team.html
-[26]: https://symfony.com/book
-[27]: https://sensiolabs.com
-[28]: https://packagist.com/
-[29]: https://redirection.io
-[30]: https://jolicode.com
-[31]: https://symfony.com/sponsor
+Pull requests are welcome on this repository; see [CONTRIBUTING.md](CONTRIBUTING.md). Open them against the lowest
+maintained branch the change applies to.
