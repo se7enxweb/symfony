@@ -1,67 +1,32 @@
-README
-======
+Symfony 2.6: continued by 7x Prime and 7x Primer
+=======================================================
 
-What is Symfony?
------------------
+This **2.6** branch of [7x Synergy](https://github.com/se7enxweb/synergy) is kept for history only. It
+receives no changes, no security fixes and no releases.
 
-Symfony is a PHP 5.3 full-stack web framework. It is written with speed and
-flexibility in mind. It allows developers to build better and easy to maintain
-websites with PHP.
+7x continues the earlier Symfony generations in their own repositories, on PHP 8:
 
-Symfony can be used to develop all kind of websites, from your personal blog
-to high traffic ones like Dailymotion or Yahoo! Answers.
+* **[7x Prime](https://github.com/se7enxweb/prime)**: the continuation of the Symfony 2.x line. 7x Prime 2.9
+  carries Symfony 2.8 forward on PHP 8.0 to 8.5, with the same `Symfony\` namespaces.
 
-Requirements
-------------
+  ```bash
+  composer require se7enxweb/prime:^2.9
+  ```
 
-Symfony is only supported on PHP 5.3.3 and up.
+* **[7x Primer](https://github.com/se7enxweb/primer)**: the continuation of the symfony 1.x framework. 7x Primer
+  1.5 carries symfony 1.4 forward on PHP 8.0 to 8.5.
 
-Be warned that PHP versions before 5.3.8 are known to be buggy and might not
-work for you:
+  ```bash
+  composer require se7enxweb/primer:^1.5
+  ```
 
- * before PHP 5.3.4, if you get "Notice: Trying to get property of
-   non-object", you've hit a known PHP bug (see
-   https://bugs.php.net/bug.php?id=52083 and
-   https://bugs.php.net/bug.php?id=50027);
+For Symfony 3.4 and newer, use a maintained 7x Synergy line (3.4, 5.4, 6.4, 7.4, 8.0 to 8.3); see the
+[7x Synergy README](https://github.com/se7enxweb/synergy).
 
- * before PHP 5.3.8, if you get an error involving annotations, you've hit a
-   known PHP bug (see https://bugs.php.net/bug.php?id=55156).
+7x Synergy, 7x Prime and 7x Primer are forks of Symfony, created by Fabien Potencier and developed by the
+[Symfony contributors](https://symfony.com/contributors). All of their work keeps its credit and its license.
+Symfony is a trademark of Symfony SAS; these 7x projects are independent and are not endorsed by Symfony SAS.
+Released under the MIT license; see [LICENSE](LICENSE).
 
- * PHP 5.3.16 has a major bug in the Reflection subsystem and is not suitable to
-   run Symfony (https://bugs.php.net/bug.php?id=62715)
-
-Installation
-------------
-
-The best way to install Symfony is to use the [official Symfony Installer][7].
-It allows you to start a new project based on the version you want.
-
-Documentation
--------------
-
-The "[Quick Tour][1]" tutorial gives you a first feeling of the framework. If,
-like us, you think that Symfony can help speed up your development and take
-the quality of your work to the next level, read the official
-[Symfony documentation][2].
-
-Contributing
-------------
-
-Symfony is an open source, community-driven project. If you'd like to contribute,
-please read the [Contributing Code][3] part of the documentation. If you're submitting
-a pull request, please follow the guidelines in the [Submitting a Patch][4] section
-and use [Pull Request Template][5].
-
-Running Symfony Tests
-----------------------
-
-Information on how to run the Symfony test suite can be found in the
-[Running Symfony Tests][6] section.
-
-[1]: https://symfony.com/get_started
-[2]: https://symfony.com/doc/current/
-[3]: https://symfony.com/doc/current/contributing/code/index.html
-[4]: https://symfony.com/doc/current/contributing/code/patches.html#check-list
-[5]: https://symfony.com/doc/current/contributing/code/patches.html#make-a-pull-request
-[6]: https://symfony.com/doc/master/contributing/code/tests.html
-[7]: https://symfony.com/doc/current/book/installation.html#installing-the-symfony-installer
+* Exponential and 7x documentation: https://doc.exponential.earth
+* Support and services from 7x: https://se7enx.com
