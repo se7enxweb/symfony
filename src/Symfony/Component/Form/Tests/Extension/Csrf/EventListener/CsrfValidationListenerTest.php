@@ -82,15 +82,18 @@ class CsrfValidationListenerTest extends TestCase
         ;
 
         $serverParams
-            ->expects($this->once())
+            ->expects($this->any())
             ->method('hasPostMaxSizeBeenExceeded')
             ->willReturn(true)
         ;
 
+        $tokenManager = $this->getMockBuilder('Symfony\Component\Security\Csrf\CsrfTokenManagerInterface')->getMock();
+        $tokenManager->expects($this->once())->method('isTokenValid')->willReturn(false);
+
         $event = new FormEvent($this->form, ['csrf' => 'token']);
-        $validation = new CsrfValidationListener('csrf', $this->tokenManager, 'unknown', 'Error message', null, null, $serverParams);
+        $validation = new CsrfValidationListener('csrf', $tokenManager, 'unknown', 'Error message', null, null, $serverParams);
 
         $validation->preSubmit($event);
-        $this->assertEmpty($this->form->getErrors());
+        $this->assertCount(1, $this->form->getErrors());
     }
 }

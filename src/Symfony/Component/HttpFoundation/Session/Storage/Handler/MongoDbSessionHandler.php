@@ -34,6 +34,11 @@ class MongoDbSessionHandler extends AbstractSessionHandler
     private $options;
 
     /**
+     * @var string|null The id of the session that existed when it was read
+     */
+    private $existingSessionId;
+
+    /**
      * Constructor.
      *
      * List of available options:
@@ -104,6 +109,10 @@ class MongoDbSessionHandler extends AbstractSessionHandler
      */
     protected function doDestroy($sessionId)
     {
+        if ($sessionId === $this->existingSessionId) {
+            $this->existingSessionId = null;
+        }
+
         $methodName = $this->mongo instanceof \MongoDB\Client ? 'deleteOne' : 'remove';
 
         $this->getCollection()->$methodName([
@@ -139,7 +148,8 @@ class MongoDbSessionHandler extends AbstractSessionHandler
             $this->options['expiry_field'] => $expiry,
         ];
 
-        $options = ['upsert' => true];
+        // A session destroyed after it was read, for example by a concurrent logout, must not be recreated
+        $options = ['upsert' => $sessionId !== $this->existingSessionId];
 
         if ($this->mongo instanceof \MongoDB\Client) {
             $fields[$this->options['data_field']] = new \MongoDB\BSON\Binary($data, \MongoDB\BSON\Binary::TYPE_OLD_BINARY);
@@ -197,14 +207,16 @@ class MongoDbSessionHandler extends AbstractSessionHandler
         ]);
 
         if (null === $dbData) {
-            return '';
+            $data = '';
+        } elseif ($dbData[$this->options['data_field']] instanceof \MongoDB\BSON\Binary) {
+            $data = $dbData[$this->options['data_field']]->getData();
+        } else {
+            $data = $dbData[$this->options['data_field']]->bin;
         }
 
-        if ($dbData[$this->options['data_field']] instanceof \MongoDB\BSON\Binary) {
-            return $dbData[$this->options['data_field']]->getData();
-        }
+        $this->existingSessionId = '' !== $data ? $sessionId : null;
 
-        return $dbData[$this->options['data_field']]->bin;
+        return $data;
     }
 
     /**

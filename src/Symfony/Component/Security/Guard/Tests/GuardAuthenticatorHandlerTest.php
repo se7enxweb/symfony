@@ -12,9 +12,14 @@
 namespace Symfony\Component\Security\Guard\Tests;
 
 use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Security\Core\Authentication\Token\Storage\TokenStorage;
+use Symfony\Component\Security\Core\Exception\AccountExpiredException;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
+use Symfony\Component\Security\Core\User\UserCheckerInterface;
+use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Component\Security\Guard\AuthenticatorInterface;
 use Symfony\Component\Security\Guard\GuardAuthenticatorHandler;
 use Symfony\Component\Security\Http\Event\InteractiveLoginEvent;
@@ -166,6 +171,111 @@ class GuardAuthenticatorHandlerTest extends TestCase
         $handler = new GuardAuthenticatorHandler($this->tokenStorage, $this->dispatcher, ['stateless_provider_key']);
         $handler->setSessionAuthenticationStrategy($this->sessionStrategy);
         $handler->authenticateWithToken($this->token, $this->request, 'stateless_provider_key');
+    }
+
+    public function testAuthenticateUserAndHandleSuccessRunsThePostAuthCheckOfTheUserChecker()
+    {
+        $user = $this->getMockBuilder(UserInterface::class)->getMock();
+        $this->guardAuthenticator->expects($this->any())->method('createAuthenticatedToken')->willReturn($this->token);
+        $this->guardAuthenticator->expects($this->never())->method('onAuthenticationSuccess');
+
+        $userChecker = $this->getMockBuilder(UserCheckerInterface::class)->getMock();
+        $userChecker->expects($this->once())->method('checkPostAuth')->with($user)->willThrowException(new AccountExpiredException());
+
+        $tokenStorage = new TokenStorage();
+        $handler = new GuardAuthenticatorHandler($tokenStorage, $this->dispatcher, [], $this->createUserCheckerLocator(['main' => $userChecker]));
+
+        try {
+            $handler->authenticateUserAndHandleSuccess($user, $this->request, $this->guardAuthenticator, 'main');
+            $this->fail('The user checker should have rejected the user.');
+        } catch (AccountExpiredException $e) {
+        }
+
+        $this->assertNull($tokenStorage->getToken());
+    }
+
+    public function testAuthenticateUserAndHandleSuccessRunsTheUserCheckerOfTheFirewallOnly()
+    {
+        $user = $this->getMockBuilder(UserInterface::class)->getMock();
+        $response = new Response();
+        $this->guardAuthenticator->expects($this->any())->method('createAuthenticatedToken')->with($user, 'main')->willReturn($this->token);
+        $this->guardAuthenticator->expects($this->any())->method('onAuthenticationSuccess')->willReturn($response);
+
+        $userChecker = $this->getMockBuilder(UserCheckerInterface::class)->getMock();
+        $userChecker->expects($this->never())->method('checkPreAuth');
+        $userChecker->expects($this->once())->method('checkPostAuth')->with($user);
+
+        $otherUserChecker = $this->getMockBuilder(UserCheckerInterface::class)->getMock();
+        $otherUserChecker->expects($this->never())->method('checkPreAuth');
+        $otherUserChecker->expects($this->never())->method('checkPostAuth');
+
+        $tokenStorage = new TokenStorage();
+        $handler = new GuardAuthenticatorHandler($tokenStorage, $this->dispatcher, [], $this->createUserCheckerLocator(['main' => $userChecker, 'admin' => $otherUserChecker]));
+
+        $this->assertSame($response, $handler->authenticateUserAndHandleSuccess($user, $this->request, $this->guardAuthenticator, 'main'));
+        $this->assertSame($this->token, $tokenStorage->getToken());
+    }
+
+    public function testAuthenticateUserAndHandleSuccessRunsTheUserCheckerOfFirewallsWithDashesInTheirName()
+    {
+        $user = $this->getMockBuilder(UserInterface::class)->getMock();
+        $this->guardAuthenticator->expects($this->any())->method('createAuthenticatedToken')->willReturn($this->token);
+
+        $userChecker = $this->getMockBuilder(UserCheckerInterface::class)->getMock();
+        $userChecker->expects($this->once())->method('checkPostAuth')->with($user)->willThrowException(new AccountExpiredException());
+
+        $tokenStorage = new TokenStorage();
+        $handler = new GuardAuthenticatorHandler($tokenStorage, $this->dispatcher, [], $this->createUserCheckerLocator(['my_firewall' => $userChecker]));
+
+        try {
+            $handler->authenticateUserAndHandleSuccess($user, $this->request, $this->guardAuthenticator, 'my-firewall');
+            $this->fail('The user checker should have rejected the user.');
+        } catch (AccountExpiredException $e) {
+        }
+
+        $this->assertNull($tokenStorage->getToken());
+    }
+
+    public function testAuthenticateUserAndHandleSuccessPrefersTheUserCheckerOfTheExactFirewallName()
+    {
+        $user = $this->getMockBuilder(UserInterface::class)->getMock();
+        $this->guardAuthenticator->expects($this->any())->method('createAuthenticatedToken')->willReturn($this->token);
+
+        $userChecker = $this->getMockBuilder(UserCheckerInterface::class)->getMock();
+        $userChecker->expects($this->once())->method('checkPostAuth')->with($user);
+
+        $otherUserChecker = $this->getMockBuilder(UserCheckerInterface::class)->getMock();
+        $otherUserChecker->expects($this->never())->method('checkPostAuth');
+
+        $handler = new GuardAuthenticatorHandler(new TokenStorage(), $this->dispatcher, [], $this->createUserCheckerLocator(['my-firewall' => $userChecker, 'my_firewall' => $otherUserChecker]));
+        $handler->authenticateUserAndHandleSuccess($user, $this->request, $this->guardAuthenticator, 'my-firewall');
+    }
+
+    public function testAuthenticateUserAndHandleSuccessWithoutUserCheckerLocator()
+    {
+        $user = $this->getMockBuilder(UserInterface::class)->getMock();
+        $response = new Response();
+        $this->guardAuthenticator->expects($this->any())->method('createAuthenticatedToken')->with($user, 'main')->willReturn($this->token);
+        $this->guardAuthenticator->expects($this->any())->method('onAuthenticationSuccess')->willReturn($response);
+
+        $tokenStorage = new TokenStorage();
+        $handler = new GuardAuthenticatorHandler($tokenStorage, $this->dispatcher);
+
+        $this->assertSame($response, $handler->authenticateUserAndHandleSuccess($user, $this->request, $this->guardAuthenticator, 'main'));
+        $this->assertSame($this->token, $tokenStorage->getToken());
+    }
+
+    private function createUserCheckerLocator(array $userCheckers)
+    {
+        $locator = $this->getMockBuilder(ContainerInterface::class)->getMock();
+        $locator->expects($this->any())->method('has')->willReturnCallback(static function ($id) use ($userCheckers) {
+            return isset($userCheckers[$id]);
+        });
+        $locator->expects($this->any())->method('get')->willReturnCallback(static function ($id) use ($userCheckers) {
+            return $userCheckers[$id];
+        });
+
+        return $locator;
     }
 
     protected function setUp()

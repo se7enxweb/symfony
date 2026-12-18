@@ -13,8 +13,10 @@ namespace Symfony\Component\Security\Core\Tests\Authorization\Voter;
 
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Security\Core\Authentication\AuthenticationTrustResolver;
+use Symfony\Component\Security\Core\Authentication\Token\UsernamePasswordToken;
 use Symfony\Component\Security\Core\Authorization\Voter\AuthenticatedVoter;
 use Symfony\Component\Security\Core\Authorization\Voter\VoterInterface;
+use Symfony\Component\Security\Core\Role\SwitchUserRole;
 
 class AuthenticatedVoterTest extends TestCase
 {
@@ -49,6 +51,12 @@ class AuthenticatedVoterTest extends TestCase
             ['fully', ['IS_AUTHENTICATED_FULLY'], VoterInterface::ACCESS_GRANTED],
             ['remembered', ['IS_AUTHENTICATED_FULLY'], VoterInterface::ACCESS_DENIED],
             ['anonymously', ['IS_AUTHENTICATED_FULLY'], VoterInterface::ACCESS_DENIED],
+
+            ['impersonated_by_remembered', ['IS_AUTHENTICATED_FULLY'], VoterInterface::ACCESS_DENIED],
+            ['impersonated_by_remembered', ['IS_AUTHENTICATED_REMEMBERED'], VoterInterface::ACCESS_GRANTED],
+            ['impersonated_by_remembered', ['IS_AUTHENTICATED_ANONYMOUSLY'], VoterInterface::ACCESS_GRANTED],
+            ['impersonated_by_fully', ['IS_AUTHENTICATED_FULLY'], VoterInterface::ACCESS_GRANTED],
+            ['impersonated_by_fully', ['IS_AUTHENTICATED_REMEMBERED'], VoterInterface::ACCESS_GRANTED],
         ];
     }
 
@@ -66,6 +74,10 @@ class AuthenticatedVoterTest extends TestCase
             return $this->getMockBuilder('Symfony\Component\Security\Core\Authentication\Token\TokenInterface')->getMock();
         } elseif ('remembered' === $authenticated) {
             return $this->getMockBuilder('Symfony\Component\Security\Core\Authentication\Token\RememberMeToken')->setMethods(['setPersistent'])->disableOriginalConstructor()->getMock();
+        } elseif ('impersonated_by_remembered' === $authenticated) {
+            return new UsernamePasswordToken('bob', '', 'main', ['ROLE_USER', new SwitchUserRole('ROLE_PREVIOUS_ADMIN', $this->getToken('remembered'))]);
+        } elseif ('impersonated_by_fully' === $authenticated) {
+            return new UsernamePasswordToken('bob', '', 'main', ['ROLE_USER', new SwitchUserRole('ROLE_PREVIOUS_ADMIN', $this->getToken('fully'))]);
         } else {
             return $this->getMockBuilder('Symfony\Component\Security\Core\Authentication\Token\AnonymousToken')->setConstructorArgs(['', ''])->getMock();
         }

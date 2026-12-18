@@ -1,0 +1,4 @@
+# Tests of the 3.4 branch (331d9e9) that fail on PHP 8.0 to 8.4 before any change of this file's branch.
+# They predate PHP 8 support. Remove a line once its test passes.
+Symfony\Component\Debug\Tests\ErrorHandlerTest::testBootstrappingLogger
+Symfony\Component\Debug\Tests\ErrorHandlerTest::testDefaultLogger

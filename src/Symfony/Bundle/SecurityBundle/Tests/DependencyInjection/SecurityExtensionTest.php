@@ -146,6 +146,103 @@ class SecurityExtensionTest extends TestCase
         $this->assertSame(['stateless_firewall'], $definition->getArgument(2));
     }
 
+    public function testRememberMeUsesTheFirewallSessionStrategy()
+    {
+        $container = $this->getRawContainer();
+        $container->loadFromExtension('security', [
+            'providers' => ['default' => ['id' => 'foo']],
+            'firewalls' => [
+                'main' => ['pattern' => '^/', 'form_login' => null, 'remember_me' => ['secret' => 'TheSecret'], 'logout_on_user_change' => true],
+                'api' => ['pattern' => '^/', 'stateless' => true, 'form_login' => null, 'remember_me' => ['secret' => 'TheSecret'], 'logout_on_user_change' => true],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertSame('security.authentication.session_strategy.main', (string) $container->getDefinition('security.authentication.listener.rememberme.main')->getArgument(6));
+        $this->assertSame('security.authentication.session_strategy.api', (string) $container->getDefinition('security.authentication.listener.rememberme.api')->getArgument(6));
+        $this->assertSame('security.authentication.session_strategy_noop', (string) $container->getAlias('security.authentication.session_strategy.api'));
+    }
+
+    public function testRememberMeIsBoundToTheUserProvidersOfItsFirewallWhenThereAreSeveral()
+    {
+        $container = $this->getRawContainer();
+        $container->loadFromExtension('security', [
+            'providers' => [
+                'first' => ['id' => 'foo'],
+                'second' => ['id' => 'bar'],
+            ],
+            'firewalls' => [
+                'customers' => ['pattern' => '^/shop', 'provider' => 'first', 'form_login' => ['login_path' => '/shop/login', 'check_path' => '/shop/login_check'], 'remember_me' => ['secret' => 'TheSecret'], 'logout_on_user_change' => true],
+                'admin' => ['pattern' => '^/admin', 'provider' => 'second', 'form_login' => ['login_path' => '/admin/login', 'check_path' => '/admin/login_check'], 'remember_me' => ['secret' => 'TheSecret', 'token_provider' => 'token_provider_id'], 'logout_on_user_change' => true],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertSame('foo', $container->getDefinition('security.authentication.rememberme.services.simplehash.customers')->getArgument('$realm'));
+        $this->assertSame('bar', $container->getDefinition('security.authentication.rememberme.services.persistent.admin')->getArgument('$realm'));
+    }
+
+    public function testRememberMeIsNotBoundToARealmWithASingleUserProvider()
+    {
+        $container = $this->getRawContainer();
+        $container->loadFromExtension('security', [
+            'providers' => [
+                'first' => ['id' => 'foo'],
+            ],
+            'firewalls' => [
+                'main' => ['pattern' => '^/', 'form_login' => null, 'remember_me' => ['secret' => 'TheSecret'], 'logout_on_user_change' => true],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertArrayNotHasKey('$realm', $container->getDefinition('security.authentication.rememberme.services.simplehash.main')->getArguments());
+    }
+
+    public function testGuardHandlerIsPassedTheUserCheckersOfTheFirewalls()
+    {
+        $container = $this->getRawContainer();
+        $container->register('app.user_checker', 'Symfony\Component\Security\Core\User\UserChecker');
+
+        $container->loadFromExtension('security', [
+            'providers' => [
+                'default' => ['id' => 'foo'],
+            ],
+
+            'firewalls' => [
+                'no_security' => [
+                    'pattern' => '^/public',
+                    'security' => false,
+                ],
+                'some_firewall' => [
+                    'pattern' => '^/admin',
+                    'http_basic' => null,
+                    'logout_on_user_change' => true,
+                    'user_checker' => 'app.user_checker',
+                ],
+                'stateless_firewall' => [
+                    'pattern' => '/.*',
+                    'stateless' => true,
+                    'http_basic' => null,
+                    'logout_on_user_change' => true,
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $locator = $container->getDefinition('security.authentication.guard_handler')->getArgument(3);
+        $userCheckers = $container->getDefinition((string) $locator)->getArgument(0);
+
+        $this->assertSame(['some_firewall', 'stateless_firewall'], array_keys($userCheckers));
+        $this->assertSame('security.user_checker.some_firewall', (string) $userCheckers['some_firewall']->getValues()[0]);
+        $this->assertSame('app.user_checker', (string) $container->getAlias('security.user_checker.some_firewall'));
+        $this->assertSame('security.user_checker.stateless_firewall', (string) $userCheckers['stateless_firewall']->getValues()[0]);
+        $this->assertSame('security.user_checker', (string) $container->getAlias('security.user_checker.stateless_firewall'));
+    }
+
     /**
      * @group legacy
      * @expectedDeprecation Not setting "logout_on_user_change" to true on firewall "some_firewall" is deprecated as of 3.4, it will always be true in 4.0.

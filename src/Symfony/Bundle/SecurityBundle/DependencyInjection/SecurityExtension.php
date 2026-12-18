@@ -48,6 +48,7 @@ class SecurityExtension extends Extension
     private $expressionLanguage;
     private $logoutOnUserChangeByContextKey = [];
     private $statelessFirewallKeys = [];
+    private $userCheckerRefs = [];
 
     public function __construct()
     {
@@ -127,7 +128,8 @@ class SecurityExtension extends Extension
         $this->createRoleHierarchy($config, $container);
 
         $container->getDefinition('security.authentication.guard_handler')
-            ->replaceArgument(2, $this->statelessFirewallKeys);
+            ->replaceArgument(2, $this->statelessFirewallKeys)
+            ->replaceArgument(3, ServiceLocatorTagPass::register($container, $this->userCheckerRefs));
 
         if ($config['encoders']) {
             $this->createEncoders($config['encoders'], $container);
@@ -311,6 +313,22 @@ class SecurityExtension extends Extension
         $mapDef->replaceArgument(0, ServiceLocatorTagPass::register($container, $contextRefs));
         $mapDef->replaceArgument(1, new IteratorArgument($map));
 
+        // with two or more user providers, remember-me cookies are bound to the user providers of their firewall,
+        // so that a firewall refuses the cookies created for the users of another user provider
+        if (1 < \count($providerIds)) {
+            foreach (array_keys($firewalls) as $name) {
+                foreach (['persistent', 'simplehash'] as $type) {
+                    if (!$container->hasDefinition($rememberMeServicesId = 'security.authentication.rememberme.services.'.$type.'.'.$name)) {
+                        continue;
+                    }
+
+                    $rememberMeServices = $container->getDefinition($rememberMeServicesId);
+                    $realm = array_unique(array_map('strval', $rememberMeServices->getArgument(0)));
+                    $rememberMeServices->setArgument('$realm', implode("\n", $realm));
+                }
+            }
+        }
+
         // add authentication providers to authentication manager
         $authenticationProviders = array_map(function ($id) {
             return new Reference($id);
@@ -486,6 +504,7 @@ class SecurityExtension extends Extension
         $config->replaceArgument(9, isset($firewall['access_denied_url']) ? $firewall['access_denied_url'] : null);
 
         $container->setAlias('security.user_checker.'.$id, new Alias($firewall['user_checker'], false));
+        $this->userCheckerRefs[$id] = new Reference('security.user_checker.'.$id);
 
         foreach ($this->factories as $position) {
             foreach ($position as $factory) {

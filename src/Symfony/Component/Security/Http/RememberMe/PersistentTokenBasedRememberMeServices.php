@@ -29,6 +29,14 @@ use Symfony\Component\Security\Core\Exception\CookieTheftException;
  */
 class PersistentTokenBasedRememberMeServices extends AbstractRememberMeServices
 {
+    /**
+     * Separates the random part of a token value from the digest of its realm.
+     *
+     * Token values are base64 encoded, so they never contain this character: a stored
+     * value without it was written before tokens were bound to a realm.
+     */
+    const DIGEST_SEPARATOR = '.';
+
     /** @var TokenProviderInterface */
     private $tokenProvider;
 
@@ -70,11 +78,20 @@ class PersistentTokenBasedRememberMeServices extends AbstractRememberMeServices
             throw new CookieTheftException('This token was already used. The account is possibly compromised.');
         }
 
+        // a token stored for another realm, or before tokens were bound to one, is refused
+        if (null !== $this->getRealmSecret()) {
+            $i = strrpos($tokenValue, self::DIGEST_SEPARATOR);
+
+            if (false === $i || !hash_equals($this->hashRealm(), (string) substr($tokenValue, $i + 1))) {
+                throw new AuthenticationException('The cookie\'s hash is invalid.');
+            }
+        }
+
         if ($persistentToken->getLastUsed()->getTimestamp() + $this->options['lifetime'] < time()) {
             throw new AuthenticationException('The cookie has expired.');
         }
 
-        $tokenValue = base64_encode(random_bytes(64));
+        $tokenValue = $this->generateTokenValue();
         $this->tokenProvider->updateToken($series, $tokenValue, new \DateTime());
         $request->attributes->set(self::COOKIE_ATTR_NAME,
             new Cookie(
@@ -99,7 +116,7 @@ class PersistentTokenBasedRememberMeServices extends AbstractRememberMeServices
     protected function onLoginSuccess(Request $request, Response $response, TokenInterface $token)
     {
         $series = base64_encode(random_bytes(64));
-        $tokenValue = base64_encode(random_bytes(64));
+        $tokenValue = $this->generateTokenValue();
 
         $this->tokenProvider->createNewToken(
             new PersistentToken(
@@ -124,5 +141,26 @@ class PersistentTokenBasedRememberMeServices extends AbstractRememberMeServices
                 $this->options['samesite']
             )
         );
+    }
+
+    /**
+     * @return string
+     */
+    private function generateTokenValue()
+    {
+        if (null === $this->getRealmSecret()) {
+            return base64_encode(random_bytes(64));
+        }
+
+        // 39 random bytes, the separator and the digest keep the value within the 88 characters of the documented "rememberme_token.value" column
+        return base64_encode(random_bytes(39)).self::DIGEST_SEPARATOR.$this->hashRealm();
+    }
+
+    /**
+     * @return string
+     */
+    private function hashRealm()
+    {
+        return strtr(base64_encode(substr(hash_hmac('sha256', 'realm', $this->getRealmSecret(), true), 0, 24)), '+/', '-_');
     }
 }

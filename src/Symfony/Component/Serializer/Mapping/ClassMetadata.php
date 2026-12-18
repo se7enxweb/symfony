@@ -82,7 +82,7 @@ class ClassMetadata implements ClassMetadataInterface
             if (isset($this->attributesMetadata[$attributeMetadata->getName()])) {
                 $this->attributesMetadata[$attributeMetadata->getName()]->merge($attributeMetadata);
             } else {
-                $this->addAttributeMetadata($attributeMetadata);
+                $this->addAttributeMetadata(clone $attributeMetadata);
             }
         }
     }

@@ -16,10 +16,12 @@ use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
+use Symfony\Component\Security\Core\Authentication\RememberMe\InMemoryTokenProvider;
 use Symfony\Component\Security\Core\Authentication\RememberMe\PersistentToken;
 use Symfony\Component\Security\Core\Exception\CookieTheftException;
 use Symfony\Component\Security\Core\Exception\TokenNotFoundException;
 use Symfony\Component\Security\Core\Exception\UsernameNotFoundException;
+use Symfony\Component\Security\Core\User\User;
 use Symfony\Component\Security\Http\RememberMe\PersistentTokenBasedRememberMeServices;
 use Symfony\Component\Security\Http\RememberMe\RememberMeServicesInterface;
 
@@ -307,6 +309,72 @@ class PersistentTokenBasedRememberMeServicesTest extends TestCase
         $this->assertEquals('myfoodomain.foo', $cookie->getDomain());
         $this->assertEquals('/foo/path', $cookie->getPath());
         $this->assertSame(Cookie::SAMESITE_STRICT, $cookie->getSameSite());
+    }
+
+    /**
+     * @dataProvider provideRealms
+     */
+    public function testAutoLoginChecksTheRealmOfTheToken($tokenRealm, $realm, $accepted)
+    {
+        $user = new User('foouser', null);
+        $userProvider = $this->getProvider();
+        $userProvider
+            ->expects($this->any())
+            ->method('loadUserByUsername')
+            ->with('foouser')
+            ->willReturn($user)
+        ;
+        $tokenProvider = new InMemoryTokenProvider();
+        $options = ['name' => 'foo', 'path' => null, 'domain' => null, 'always_remember_me' => true, 'lifetime' => 3600];
+
+        $token = $this->getMockBuilder('Symfony\Component\Security\Core\Authentication\Token\TokenInterface')->getMock();
+        $token->expects($this->any())->method('getUser')->willReturn($user);
+        $response = new Response();
+        $service = new PersistentTokenBasedRememberMeServices([$userProvider], 'foosecret', 'fookey', $options, null, $tokenRealm);
+        $service->setTokenProvider($tokenProvider);
+        $service->loginSuccess(new Request(), $response, $token);
+
+        $request = new Request();
+        $cookies = $response->headers->getCookies();
+        $request->cookies->set('foo', $cookies[0]->getValue());
+        $service = new PersistentTokenBasedRememberMeServices([$userProvider], 'foosecret', 'fookey', $options, null, $realm);
+        $service->setTokenProvider($tokenProvider);
+        $returnedToken = $service->autoLogin($request);
+
+        if ($accepted) {
+            $this->assertInstanceOf('Symfony\Component\Security\Core\Authentication\Token\RememberMeToken', $returnedToken);
+            $this->assertSame($user, $returnedToken->getUser());
+        } else {
+            $this->assertNull($returnedToken);
+            $this->assertTrue($request->attributes->get(RememberMeServicesInterface::COOKIE_ATTR_NAME)->isCleared());
+        }
+    }
+
+    public function provideRealms()
+    {
+        yield 'no realm' => [null, null, true];
+        yield 'same realm' => ['users', 'users', true];
+        yield 'another realm' => ['users', 'admins', false];
+        yield 'token without realm' => [null, 'users', false];
+    }
+
+    public function testTokenValueBoundToARealmFitsTheDocumentedColumn()
+    {
+        $user = new User('foouser', null);
+        $tokenProvider = new InMemoryTokenProvider();
+        $token = $this->getMockBuilder('Symfony\Component\Security\Core\Authentication\Token\TokenInterface')->getMock();
+        $token->expects($this->any())->method('getUser')->willReturn($user);
+
+        $service = new PersistentTokenBasedRememberMeServices([$this->getProvider()], 'foosecret', 'fookey', ['name' => 'foo', 'path' => null, 'domain' => null, 'always_remember_me' => true, 'lifetime' => 3600], null, 'users');
+        $service->setTokenProvider($tokenProvider);
+        $response = new Response();
+        $service->loginSuccess(new Request(), $response, $token);
+
+        $cookies = $response->headers->getCookies();
+        list($series, $tokenValue) = explode(':', base64_decode($cookies[0]->getValue()));
+
+        $this->assertLessThanOrEqual(88, \strlen($tokenValue));
+        $this->assertSame($tokenValue, $tokenProvider->loadTokenBySeries($series)->getTokenValue());
     }
 
     protected function encodeCookie(array $parts)

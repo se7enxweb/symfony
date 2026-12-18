@@ -142,6 +142,63 @@ class EsiTest extends TestCase
         $this->assertEquals('foo <?php echo $this->surrogate->handle($this, \'...\', \'\', false) ?>'."\n", $response->getContent());
     }
 
+    public function testProcessIgnoresTagsInCdataSections()
+    {
+        $esi = new Esi();
+        $include = '<?php echo $this->surrogate->handle($this, \'...\', \'\', false) ?>'."\n";
+
+        $request = Request::create('/');
+        $cdata = '<![CDATA[<esi:include src="/a" />]]<esi:remove>x</esi:remove>><esi:comment text="b" /></esi:remove>]]>';
+        $response = new Response('<r>'.$cdata.'<esi:include src="..." />'.$cdata.'</r>', 200, ['Content-Type' => 'text/xml']);
+        $this->assertSame($response, $esi->process($request, $response));
+        $this->assertSame('<r>'.$cdata.$include.$cdata.'</r>', $response->getContent());
+
+        $response = new Response('foo <esi:remove>'.$cdata.'</esi:remove><![CDATA[ <esi:include src="..." />', 200, ['Content-Type' => 'application/xhtml+xml']);
+        $this->assertSame($response, $esi->process($request, $response));
+        $this->assertSame('foo <![CDATA[ <esi:include src="..." />', $response->getContent());
+
+        $response = new Response('<![CDATA[<esi:include src="/a" />]]><esi:include src="..." />', 200, ['Content-Type' => 'text/html']);
+        $this->assertSame($response, $esi->process($request, $response));
+        $this->assertSame('<![CDATA[<esi:include src="/a" />]]>'.$include, $response->getContent());
+    }
+
+    public function testProcessIgnoresTagsInComments()
+    {
+        $esi = new Esi();
+        $include = function ($src) {
+            return '<?php echo $this->surrogate->handle($this, '.var_export($src, true).', \'\', false) ?>'."\n";
+        };
+
+        $request = Request::create('/');
+        $response = new Response('<p><!-- <esi:include src="/a" /> --><esi:include src="..." /><!--esi <esi:include src="/b" /> --></p>');
+        $this->assertSame($response, $esi->process($request, $response));
+        $this->assertSame('<p><!-- <esi:include src="/a" /> -->'.$include('...').'<!--esi '.$include('/b').' --></p>', $response->getContent());
+
+        $response = new Response('<!-- <![CDATA[ --><esi:include src="..." />]]><![CDATA[ <!-- ]]><esi:include src="..." /> -->');
+        $this->assertSame($response, $esi->process($request, $response));
+        $this->assertSame('<!-- <![CDATA[ -->'.$include('...').']]><![CDATA[ <!-- ]]>'.$include('...').' -->', $response->getContent());
+
+        $response = new Response('foo <esi:remove><!-- </esi:remove> --> bar</esi:remove><!-- <?php echo "<esi:remove>"; ?> --> baz');
+        $this->assertSame($response, $esi->process($request, $response));
+        // the PHP tags of masked sections are escaped like the rest of the content, as the result is evaluated
+        $this->assertSame('foo <!-- <?php echo "<?"; ?>php echo "<esi:remove>"; ?> --> baz', $response->getContent());
+
+        $response = new Response('<esi:include src="..." /><!-- <esi:include src="/a" />');
+        $this->assertSame($response, $esi->process($request, $response));
+        $this->assertSame($include('...').'<!-- <esi:include src="/a" />', $response->getContent());
+    }
+
+    public function testProcessEscapesPhpTagsInCdataSections()
+    {
+        $esi = new Esi();
+
+        $request = Request::create('/');
+        $response = new Response('<![CDATA[<?php <? <% <script language=php>]]><!-- <?php', 200, ['Content-Type' => 'text/xml']);
+        $this->assertSame($response, $esi->process($request, $response));
+
+        $this->assertSame('<![CDATA[<?php echo "<?"; ?>php <?php echo "<?"; ?> <?php echo "<%"; ?> <?php echo "<s"; ?>cript language=php>]]><!-- <?php echo "<?"; ?>php', $response->getContent());
+    }
+
     public function testProcessEscapesPhpTags()
     {
         $esi = new Esi();
@@ -218,6 +275,38 @@ class EsiTest extends TestCase
         $response2 = new Response('bar');
         $cache = $this->getCache(Request::create('/'), [$response1, $response2]);
         $this->assertEquals('bar', $esi->handle($cache, '/', '/alt', false));
+    }
+
+    public function testHandleStopsAtMaxDepth()
+    {
+        $esi = new Esi();
+        $ignoreErrors = true;
+        $cache = $this->getMockBuilder('Symfony\Component\HttpKernel\HttpCache\HttpCache')->setMethods(['getRequest', 'handle'])->disableOriginalConstructor()->getMock();
+        $cache->expects($this->atLeastOnce())
+              ->method('getRequest')
+              ->willReturn(Request::create('/'))
+        ;
+        $cache->expects($this->atLeastOnce())
+              ->method('handle')
+              ->willReturnCallback(function (Request $request) use ($esi, $cache, &$ignoreErrors) {
+                  $level = (int) substr($request->getPathInfo(), 1);
+
+                  return new Response($level.(17 > $level ? $esi->handle($cache, '/'.($level + 1), '', $ignoreErrors) : ''));
+              })
+        ;
+
+        $this->assertSame(implode('', range(1, 15)), $esi->handle($cache, '/1', '', true));
+
+        $ignoreErrors = false;
+        try {
+            $esi->handle($cache, '/1', '', false);
+            $this->fail('An include beyond the maximum depth should fail when errors are not ignored.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Error when rendering "http://localhost/16" (Maximum include depth of 15 reached).', $e->getMessage());
+        }
+
+        $ignoreErrors = true;
+        $this->assertSame(implode('', range(1, 15)), $esi->handle($cache, '/1', '', true));
     }
 
     protected function getCache($request, $response)

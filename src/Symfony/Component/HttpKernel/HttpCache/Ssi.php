@@ -63,7 +63,7 @@ class Ssi extends AbstractSurrogate
         }
 
         // we don't use a proper XML parser here as we can have SSI tags in a plain text response
-        $content = $response->getContent();
+        list($content, $sections) = self::maskCdataSections($response->getContent());
 
         $chunks = preg_split('#<!--\#include\s+(.*?)\s*-->#', $content, -1, \PREG_SPLIT_DELIM_CAPTURE);
         $chunks[0] = str_replace($this->phpEscapeMap[0], $this->phpEscapeMap[1], $chunks[0]);
@@ -87,7 +87,7 @@ class Ssi extends AbstractSurrogate
             $chunks[$i] = str_replace($this->phpEscapeMap[0], $this->phpEscapeMap[1], $chunks[$i]);
             ++$i;
         }
-        $content = implode('', $chunks);
+        $content = $this->unmaskCdataSections(implode('', $chunks), $sections);
 
         $response->setContent($content);
         $response->headers->set('X-Body-Eval', 'SSI');

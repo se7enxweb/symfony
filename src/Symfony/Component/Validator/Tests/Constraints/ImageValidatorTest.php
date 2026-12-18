@@ -392,4 +392,65 @@ class ImageValidatorTest extends ConstraintValidatorTestCase
             ->setCode(Image::CORRUPTED_IMAGE_ERROR)
             ->assertRaised();
     }
+
+    /**
+     * @dataProvider provideConstraintsRejectingCorruptedImage
+     */
+    public function testCorruptionIsNotCheckedOnInvalidImage(Image $constraint, $code, array $parameters)
+    {
+        if (!\function_exists('imagecreatefromstring')) {
+            $this->markTestSkipped('This test require GD extension');
+        }
+
+        $this->validator->validate($this->imageCorrupted, $constraint);
+
+        $this->buildViolation('myMessage')
+            ->setParameters($parameters)
+            ->setCode($code)
+            ->assertRaised();
+    }
+
+    public function provideConstraintsRejectingCorruptedImage()
+    {
+        return [
+            'Height too big' => [
+                new Image([
+                    'maxHeight' => 4000,
+                    'maxHeightMessage' => 'myMessage',
+                    'detectCorrupted' => true,
+                ]),
+                Image::TOO_HIGH_ERROR,
+                [
+                    '{{ height }}' => '8292',
+                    '{{ max_height }}' => '4000',
+                ],
+            ],
+            'Too many pixels' => [
+                new Image([
+                    'maxPixels' => 16000000,
+                    'maxPixelsMessage' => 'myMessage',
+                    'detectCorrupted' => true,
+                ]),
+                Image::TOO_MANY_PIXEL_ERROR,
+                [
+                    '{{ pixels }}' => '68757264',
+                    '{{ max_pixels }}' => '16000000',
+                    '{{ height }}' => '8292',
+                    '{{ width }}' => '8292',
+                ],
+            ],
+            'Ratio too big' => [
+                new Image([
+                    'maxRatio' => 0.5,
+                    'maxRatioMessage' => 'myMessage',
+                    'detectCorrupted' => true,
+                ]),
+                Image::RATIO_TOO_BIG_ERROR,
+                [
+                    '{{ ratio }}' => '1',
+                    '{{ max_ratio }}' => '0.5',
+                ],
+            ],
+        ];
+    }
 }

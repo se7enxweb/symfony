@@ -101,4 +101,27 @@ class IpUtilsTest extends TestCase
             'invalid request IP with invalid proxy wildcard' => ['0.0.0.0', '*'],
         ];
     }
+
+    /**
+     * @dataProvider getIpv4MappedData
+     */
+    public function testIpv4MappedAddressesAreCheckedAsTheIpv4HostTheyEmbed($matches, $remoteAddr, $cidr)
+    {
+        $this->assertSame($matches, IpUtils::checkIp($remoteAddr, $cidr));
+    }
+
+    public function getIpv4MappedData()
+    {
+        return [
+            [true, '::ffff:10.0.0.5', '10.0.0.0/8'],
+            [true, '::ffff:a00:5', '10.0.0.0/8'],
+            [true, '::ffff:127.0.0.1', '127.0.0.1'],
+            [true, '::ffff:10.0.0.5', '::ffff:10.0.0.0/104'],
+            [false, '::ffff:8.8.8.8', '10.0.0.0/8'],
+            [false, '::10.0.0.5', '10.0.0.0/8'],
+            [false, '2002:a00:5::', '10.0.0.0/8'],
+            [false, '10.0.0.5', '::ffff:10.0.0.0/104'],
+            [false, "::ffff:10.0.0.5\0", '10.0.0.0/8'],
+        ];
+    }
 }

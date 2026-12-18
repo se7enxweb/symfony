@@ -42,9 +42,19 @@ class IpUtils
         }
 
         $method = substr_count($requestIp, ':') > 1 ? 'checkIp6' : 'checkIp4';
+        $embeddedIp4 = null;
+
+        // An IPv4-mapped IPv6 address is the address of an IPv4 host, so it is also checked against IPv4 subnets as that host
+        if ('checkIp6' === $method && filter_var($requestIp, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV6) && false !== ($packed = @inet_pton($requestIp)) && 16 === \strlen($packed) && "\0\0\0\0\0\0\0\0\0\0\xFF\xFF" === substr($packed, 0, 12)) {
+            $embeddedIp4 = inet_ntop(substr($packed, 12));
+        }
 
         foreach ($ips as $ip) {
             if (self::$method($requestIp, $ip)) {
+                return true;
+            }
+
+            if (null !== $embeddedIp4 && false === strpos($ip, ':') && self::checkIp4($embeddedIp4, $ip)) {
                 return true;
             }
         }
@@ -118,6 +128,11 @@ class IpUtils
 
         if (!((\extension_loaded('sockets') && \defined('AF_INET6')) || @inet_pton('::1'))) {
             throw new \RuntimeException('Unable to check Ipv6. Check that PHP was not compiled with option "disable-ipv6".');
+        }
+
+        // A request IP that is not a valid IPv6 address (e.g. one carrying a NUL byte, which makes inet_pton() throw on PHP 8) never matches
+        if (!filter_var($requestIp, \FILTER_VALIDATE_IP, \FILTER_FLAG_IPV6)) {
+            return self::$checkedIps[$cacheKey] = false;
         }
 
         if (false !== strpos($ip, '/')) {

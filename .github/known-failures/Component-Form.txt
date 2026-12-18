@@ -1,0 +1,32 @@
+# Tests of the 3.4 branch (331d9e9) that fail on PHP 8.0 to 8.4 before any change of this file's branch.
+# They predate PHP 8 support. Remove a line once its test passes.
+Symfony\Component\Form\Tests\CompoundFormPerformanceTest::testArrayBasedForm
+Symfony\Component\Form\Tests\Console\Descriptor\TextDescriptorTest::testDescribeOption
+Symfony\Component\Form\Tests\Extension\Core\DataTransformer\DateTimeToLocalizedStringTransformerTest::testReverseTransformFromDifferentLocale
+Symfony\Component\Form\Tests\Extension\Core\DataTransformer\DateTimeToLocalizedStringTransformerTest::testTransformToDifferentLocale
+Symfony\Component\Form\Tests\Extension\Core\DataTransformer\DateTimeToStringTransformerTest::testReverseTransform
+Symfony\Component\Form\Tests\Extension\Core\DataTransformer\DateTimeToStringTransformerTest::testReverseTransformWithDifferentTimezones
+Symfony\Component\Form\Tests\Extension\Core\DataTransformer\NumberToLocalizedStringTransformerTest::testReverseTransformDisallowsCenteredExtraCharactersMultibyte
+Symfony\Component\Form\Tests\Extension\Core\DataTransformer\NumberToLocalizedStringTransformerTest::testReverseTransformDisallowsTrailingExtraCharactersMultibyte
+Symfony\Component\Form\Tests\Extension\Core\DataTransformer\NumberToLocalizedStringTransformerTest::testReverseTransformIgnoresTrailingSpacesInExceptionMessage
+Symfony\Component\Form\Tests\Extension\Core\DataTransformer\PercentToLocalizedStringTransformerTest::testReverseTransformDisallowsCenteredExtraCharactersMultibyte
+Symfony\Component\Form\Tests\Extension\Core\DataTransformer\PercentToLocalizedStringTransformerTest::testReverseTransformDisallowsTrailingExtraCharactersMultibyte
+Symfony\Component\Form\Tests\Extension\Core\Type\BirthdayTypeTest::testSetDataWithNegativeTimezoneOffsetStringInput
+Symfony\Component\Form\Tests\Extension\Core\Type\ChoiceTypePerformanceTest::testSameChoiceFieldCreatedMultipleTimes
+Symfony\Component\Form\Tests\Extension\Core\Type\DateTimeTypeTest::testSubmitDifferentPattern
+Symfony\Component\Form\Tests\Extension\Core\Type\DateTimeTypeTest::testSubmitNullUsesDateEmptyData
+Symfony\Component\Form\Tests\Extension\Core\Type\DateTypeTest::testSetDataWithNegativeTimezoneOffsetStringInput
+Symfony\Component\Form\Tests\Extension\Core\Type\DateTypeTest::testSubmitNullUsesDateEmptyData
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSetDataDifferentTimezones
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitArraySingleText
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitArraySingleTextWithoutMinutes
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitArraySingleTextWithSeconds
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitDatetimeSingleText
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitDatetimeSingleTextWithoutMinutes
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitNullUsesDateEmptyData
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitStringSingleText
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitStringSingleTextWithoutMinutes
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitWithoutSecondsAndBrowserAddingMicroseconds
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitWithoutSecondsAndBrowserAddingSeconds
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitWithSecondsAndBrowserAddingMicroseconds
+Symfony\Component\Form\Tests\Extension\Core\Type\TimeTypeTest::testSubmitWithSecondsAndBrowserOmissionSeconds

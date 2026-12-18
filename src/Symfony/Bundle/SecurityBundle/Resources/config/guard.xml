@@ -13,6 +13,7 @@
             <argument type="service" id="security.token_storage" />
             <argument type="service" id="event_dispatcher" on-invalid="null" />
             <argument /> <!-- stateless firewall keys -->
+            <argument /> <!-- user checker locator -->
             <call method="setSessionAuthenticationStrategy">
                 <argument type="service" id="security.authentication.session_strategy" />
             </call>

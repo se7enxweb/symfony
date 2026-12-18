@@ -1045,6 +1045,10 @@ class RequestTest extends TestCase
             [['88.88.88.88'],              '127.0.0.1',                '88.88.88.88',               ['127.0.0.1', '88.88.88.88']],
             // forwarded for with remote IPv4 range trusted
             [['88.88.88.88'],              '123.45.67.89',             '88.88.88.88',               ['123.45.67.0/24']],
+            // forwarded for with remote IPv4-mapped addr in a trusted IPv4 range
+            [['88.88.88.88'],              '::ffff:123.45.67.89',      '88.88.88.88',               ['123.45.67.0/24']],
+            // forwarded for with remote IPv4-mapped addr out of the trusted IPv4 range
+            [['::ffff:123.45.68.89'],      '::ffff:123.45.68.89',      '88.88.88.88',               ['123.45.67.0/24']],
 
             // forwarded for with remote IPv6 addr not trusted
             [['1620:0:1cfe:face:b00c::3'], '1620:0:1cfe:face:b00c::3', '2620:0:1cfe:face:b00c::3',  null],
@@ -1163,6 +1167,32 @@ class RequestTest extends TestCase
             ['for="192.0.2.60:80"',                       '192.0.2.60',             ['192.0.2.60']],
             ['for=192.0.2.60;proto=http;by=203.0.113.43', '192.0.2.60',             ['192.0.2.60']],
             ['for="[2001:db8:cafe::17]:4711"',            '2001:db8:cafe::17',      ['2001:db8:cafe::17']],
+        ];
+    }
+
+    /**
+     * @dataProvider getClientIpsWithSeveralHeaderLinesProvider
+     */
+    public function testGetClientIpsWithSeveralHeaderLines($name, $trustedHeaderSet, array $lines)
+    {
+        Request::setTrustedProxies(['10.0.0.2'], $trustedHeaderSet);
+
+        $request = Request::create('/', 'GET', [], [], [], ['REMOTE_ADDR' => '10.0.0.2']);
+        $request->headers->set($name, $lines);
+
+        $this->assertSame(['203.0.113.9', '192.168.1.10'], $request->getClientIps());
+
+        $lines[1] = str_replace('203.0.113.9', '203.0.113.10', $lines[1]);
+        $request->headers->set($name, $lines);
+
+        $this->assertSame(['203.0.113.10', '192.168.1.10'], $request->getClientIps());
+    }
+
+    public function getClientIpsWithSeveralHeaderLinesProvider()
+    {
+        return [
+            ['X-Forwarded-For', Request::HEADER_X_FORWARDED_FOR, ['192.168.1.10', '203.0.113.9']],
+            ['Forwarded', Request::HEADER_FORWARDED, ['for=192.168.1.10', 'for=203.0.113.9']],
         ];
     }
 
@@ -1691,6 +1721,37 @@ class RequestTest extends TestCase
 
         $this->assertSame($expectedBaseUrl, $request->getBaseUrl(), 'baseUrl');
         $this->assertSame($expectedPathInfo, $request->getPathInfo(), 'pathInfo');
+    }
+
+    public function testGetBaseUrlDoesNotStartWithTwoSlashes()
+    {
+        foreach (['//evil.example/public/index.php/admin', '/\\evil.example/public/index.php/admin'] as $requestUri) {
+            $request = new Request([], [], [], [], [], [
+                'REQUEST_URI' => $requestUri,
+                'SCRIPT_FILENAME' => '/var/www/public/index.php',
+                'SCRIPT_NAME' => '/public/index.php',
+                'PHP_SELF' => '/public/index.php',
+            ]);
+
+            $this->assertSame('', $request->getBaseUrl());
+            $this->assertSame('', $request->getBasePath());
+            $this->assertSame($requestUri, $request->getPathInfo());
+        }
+    }
+
+    public function testGetBaseUrlDoesNotStartWithTwoSlashesWhenTheScriptNameIsTheRequestPath()
+    {
+        foreach (['//evil.example/index.php', '/\\evil.example/index.php'] as $requestUri) {
+            $request = new Request([], [], [], [], [], [
+                'REQUEST_URI' => $requestUri,
+                'SCRIPT_FILENAME' => '/var/www/public/index.php',
+                'SCRIPT_NAME' => $requestUri,
+                'PHP_SELF' => $requestUri,
+            ]);
+
+            $this->assertSame('', $request->getBaseUrl());
+            $this->assertSame('', $request->getBasePath());
+        }
     }
 
     public function getBaseUrlData()

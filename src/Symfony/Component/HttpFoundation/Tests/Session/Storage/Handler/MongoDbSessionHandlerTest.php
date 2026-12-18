@@ -227,6 +227,59 @@ class MongoDbSessionHandlerTest extends TestCase
         }
     }
 
+    public function testWriteDoesNotRecreateSessionThatWasRead()
+    {
+        $collection = $this->createMongoCollectionMock();
+
+        $this->mongo->expects($this->once())
+            ->method('selectCollection')
+            ->with($this->options['database'], $this->options['collection'])
+            ->willReturn($collection);
+
+        if (phpversion('mongodb')) {
+            $fields = [
+                $this->options['id_field'] => 'foo',
+                $this->options['expiry_field'] => new \MongoDB\BSON\UTCDateTime(time() * 1000),
+                $this->options['data_field'] => new \MongoDB\BSON\Binary('bar', \MongoDB\BSON\Binary::TYPE_OLD_BINARY),
+            ];
+        } else {
+            $fields = [
+                $this->options['id_field'] => 'foo',
+                $this->options['expiry_field'] => new \MongoDate(),
+                $this->options['data_field'] => new \MongoBinData('bar', \MongoBinData::BYTE_ARRAY),
+            ];
+        }
+
+        $collection->expects($this->once())
+            ->method('findOne')
+            ->willReturn($fields);
+
+        $data = [];
+
+        $collection->expects($this->once())
+            ->method(phpversion('mongodb') ? 'updateOne' : 'update')
+            ->willReturnCallback(function ($criteria, $updateData, $options) use (&$data) {
+                $this->assertEquals([$this->options['id_field'] => 'foo'], $criteria);
+
+                if (phpversion('mongodb')) {
+                    $this->assertEquals(['upsert' => false], $options);
+                } else {
+                    $this->assertEquals(['upsert' => false, 'multiple' => false], $options);
+                }
+
+                $data = $updateData['$set'];
+            });
+
+        $this->assertSame('bar', $this->storage->read('foo'));
+        $this->assertTrue($this->storage->write('foo', 'baz'));
+
+        if (phpversion('mongodb')) {
+            $this->assertEquals('baz', $data[$this->options['data_field']]->getData());
+        } else {
+            $this->assertEquals('baz', $data[$this->options['data_field']]->bin);
+        }
+    }
+
     public function testReplaceSessionData()
     {
         $collection = $this->createMongoCollectionMock();

@@ -76,6 +76,54 @@ class HttpUtilsTest extends TestCase
         ];
     }
 
+    /**
+     * @dataProvider validRequestSubDomainUrls
+     */
+    public function testCreateRedirectResponseWithRequestsSubDomain($domainRegexp, $url)
+    {
+        $utils = new HttpUtils($this->getUrlGenerator(), null, $domainRegexp);
+        $response = $utils->createRedirectResponse($this->getRequest(), $url);
+
+        $this->assertTrue($response->isRedirect($url));
+    }
+
+    public function validRequestSubDomainUrls()
+    {
+        return [
+            'http://localhost?foo with #^https?://%s$#i' => ['#^https?://%s$#i', 'http://localhost?foo'],
+            'subdomain' => ['{^https?://(?:%s|(?:.+\.)?example\.com)$}i', 'https://www.example.com/foo?bar=.pirate.net#baz'],
+            'subdomain followed by a query string' => ['{^https?://(?:%s|(?:.+\.)?example\.com)$}i', 'https://www.example.com?foo=.pirate.net'],
+            'subdomain followed by a fragment' => ['{^https?://(?:%s|(?:.+\.)?example\.com)$}i', 'https://www.example.com#.pirate.net'],
+        ];
+    }
+
+    /**
+     * @dataProvider badRequestSubDomainUrls
+     */
+    public function testCreateRedirectResponseWithBadRequestsSubDomain($url)
+    {
+        $utils = new HttpUtils($this->getUrlGenerator(), null, '{^https?://(?:%s|(?:.+\.)?example\.com)$}i');
+        $response = $utils->createRedirectResponse($this->getRequest(), $url);
+
+        $this->assertTrue($response->isRedirect('http://localhost/'));
+    }
+
+    public function badRequestSubDomainUrls()
+    {
+        return [
+            ['https://pirate.net/foo'],
+            ['https://pirate.net/.example.com'],
+            ['https://pirate.net?.example.com'],
+            ['https://pirate.net#.example.com'],
+            ['https://pirate.net\\.example.com'],
+            ['https://pirate.net?foo=.example.com'],
+            ['https://pirate.net\\@www.example.com'],
+            ['https://www.example.com@pirate.net'],
+            ['https://www.example.com\\@pirate.net'],
+            ['https://?@pirate.net'],
+        ];
+    }
+
     public function testCreateRedirectResponseWithProtocolRelativeTarget()
     {
         $utils = new HttpUtils($this->getUrlGenerator(), null, '#^https?://%s$#i');

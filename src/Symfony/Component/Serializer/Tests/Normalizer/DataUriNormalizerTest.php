@@ -13,7 +13,14 @@ namespace Symfony\Component\Serializer\Tests\Normalizer;
 
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\File\File;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
+use Symfony\Component\Serializer\Encoder\JsonEncoder;
+use Symfony\Component\Serializer\Exception\NotNormalizableValueException;
+use Symfony\Component\Serializer\Normalizer\ArrayDenormalizer;
 use Symfony\Component\Serializer\Normalizer\DataUriNormalizer;
+use Symfony\Component\Serializer\Normalizer\ObjectNormalizer;
+use Symfony\Component\Serializer\Serializer;
 
 /**
  * @author Kévin Dunglas <dunglas@gmail.com>
@@ -103,6 +110,23 @@ class DataUriNormalizerTest extends TestCase
         $this->assertEquals(file_get_contents(self::TEST_TXT_DATA), $this->getContent($file));
     }
 
+    public function testGiveNotAccessToLocalFilesWithNonLowercaseScheme()
+    {
+        $file = tempnam(sys_get_temp_dir(), 'sf_data_uri_');
+        file_put_contents($file, 'local file content');
+        $path = str_repeat('/..', 32).strtr($file, '\\', '/');
+
+        try {
+            foreach (['DATA:', 'Data:', 'dAtA:'] as $scheme) {
+                $this->assertSame($path, $this->getContent($this->normalizer->denormalize($scheme.','.$path, 'SplFileObject')));
+                $this->assertSame($path, $this->getContent($this->normalizer->denormalize($scheme.','.$path, 'SplFileInfo')->openFile()));
+                $this->assertSame($path, $this->getContent($this->normalizer->denormalize($scheme.'text/plain,'.$path, 'Symfony\Component\HttpFoundation\File\File')->openFile()));
+            }
+        } finally {
+            unlink($file);
+        }
+    }
+
     public function testDenormalizeHttpFoundationFile()
     {
         $file = $this->normalizer->denormalize(self::TEST_GIF_DATA, 'Symfony\Component\HttpFoundation\File\File');
@@ -116,6 +140,122 @@ class DataUriNormalizerTest extends TestCase
         $this->expectException('Symfony\Component\Serializer\Exception\UnexpectedValueException');
         $this->expectExceptionMessage('The provided "data:" URI is not valid.');
         $this->normalizer->denormalize('/etc/shadow', 'SplFileObject');
+    }
+
+    public function testDenormalizeArray()
+    {
+        $this->expectException(NotNormalizableValueException::class);
+        $this->expectExceptionMessage('The provided "data:" URI is not valid.');
+        $this->normalizer->denormalize(['path' => '/etc/shadow'], File::class);
+    }
+
+    public function testSupportsDenormalizationOfSubclasses()
+    {
+        $this->assertTrue($this->normalizer->supportsDenormalization([], UploadedFile::class));
+        $this->assertTrue($this->normalizer->supportsDenormalization([], FileChild::class));
+        $this->assertTrue($this->normalizer->supportsDenormalization([], SplFileInfoChild::class));
+        $this->assertTrue($this->normalizer->supportsDenormalization([], 'SplTempFileObject'));
+        $this->assertFalse($this->normalizer->supportsDenormalization([], 'stdClass'));
+    }
+
+    /**
+     * @dataProvider provideInstancesOfType
+     */
+    public function testDenormalizeInstanceOfType(\SplFileInfo $file, $type)
+    {
+        $this->assertSame($file, $this->normalizer->denormalize($file, $type));
+    }
+
+    public function provideInstancesOfType()
+    {
+        $uploadedFile = new UploadedFile(__DIR__.'/../Fixtures/test.gif', 'test.gif', null, null, null, true);
+
+        return [
+            [$uploadedFile, UploadedFile::class],
+            [$uploadedFile, File::class],
+            [$uploadedFile, 'SplFileInfo'],
+            [new FileChild(__DIR__.'/../Fixtures/test.gif'), FileChild::class],
+            [new SplFileInfoChild(__DIR__.'/../Fixtures/test.gif'), SplFileInfoChild::class],
+            [new \SplFileObject(__DIR__.'/../Fixtures/test.txt'), 'SplFileObject'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideDataForSubclasses
+     */
+    public function testDenormalizeSubclassFromData($data, $type)
+    {
+        $this->expectException(NotNormalizableValueException::class);
+        $this->normalizer->denormalize($data, $type);
+    }
+
+    public function provideDataForSubclasses()
+    {
+        return [
+            [['path' => __FILE__, 'originalName' => 'test.gif', 'test' => true], UploadedFile::class],
+            [['path' => __FILE__, 'originalName' => 'test.gif'], UploadedFile::class],
+            [__FILE__, UploadedFile::class],
+            [self::TEST_GIF_DATA, UploadedFile::class],
+            [null, UploadedFile::class],
+            [new File(__FILE__), UploadedFile::class],
+            [['path' => __FILE__], FileChild::class],
+            [['filename' => __FILE__], SplFileInfoChild::class],
+            [self::TEST_GIF_DATA, SplFileInfoChild::class],
+        ];
+    }
+
+    /**
+     * @dataProvider provideOtherSpellingsOfSupportedTypes
+     */
+    public function testDeserializeFromDataWithOtherSpellingOfType($type)
+    {
+        $serializer = new Serializer([$this->normalizer, new ObjectNormalizer()], ['json' => new JsonEncoder()]);
+
+        $this->expectException(NotNormalizableValueException::class);
+        $this->expectExceptionMessage(sprintf('Data expected to be an instance of "%s" ("array" given).', $type));
+
+        $serializer->deserialize(json_encode(['filename' => __FILE__, 'path' => __FILE__]), $type, 'json');
+    }
+
+    public function provideOtherSpellingsOfSupportedTypes()
+    {
+        return [
+            ['\SplFileInfo'],
+            ['splfileinfo'],
+            ['\SplFileObject'],
+            ['\\'.File::class],
+        ];
+    }
+
+    public function testDeserializeUploadedFileFromData()
+    {
+        $serializer = new Serializer([new ArrayDenormalizer(), $this->normalizer, new ObjectNormalizer(null, null, null, new PhpDocExtractor())], ['json' => new JsonEncoder()]);
+        $file = ['path' => __FILE__, 'originalName' => 'test.gif', 'test' => true];
+
+        try {
+            $serializer->deserialize(json_encode(['file' => $file]), UploadedFileDummy::class, 'json');
+            $this->fail('An UploadedFile must not be built from data.');
+        } catch (NotNormalizableValueException $e) {
+            $this->assertSame('Data expected to be an instance of "'.UploadedFile::class.'" ("array" given).', $e->getMessage());
+        }
+
+        try {
+            $serializer->deserialize(json_encode(['files' => [$file]]), UploadedFileDummy::class, 'json');
+            $this->fail('An UploadedFile must not be built from data.');
+        } catch (NotNormalizableValueException $e) {
+            $this->assertSame('Data expected to be an instance of "'.UploadedFile::class.'" ("array" given).', $e->getMessage());
+        }
+    }
+
+    public function testDenormalizeUploadedFileInstances()
+    {
+        $serializer = new Serializer([new ArrayDenormalizer(), $this->normalizer, new ObjectNormalizer(null, null, null, new PhpDocExtractor())]);
+        $file = new UploadedFile(__DIR__.'/../Fixtures/test.gif', 'test.gif', null, null, null, true);
+
+        $dummy = $serializer->denormalize(['file' => $file, 'files' => [$file]], UploadedFileDummy::class, 'json');
+
+        $this->assertSame($file, $dummy->file);
+        $this->assertSame([$file], $dummy->files);
     }
 
     /**
@@ -184,4 +324,25 @@ class DataUriNormalizerTest extends TestCase
 
         return $buffer;
     }
+}
+
+class UploadedFileDummy
+{
+    /**
+     * @var UploadedFile|null
+     */
+    public $file;
+
+    /**
+     * @var UploadedFile[]
+     */
+    public $files = [];
+}
+
+class FileChild extends File
+{
+}
+
+class SplFileInfoChild extends \SplFileInfo
+{
 }

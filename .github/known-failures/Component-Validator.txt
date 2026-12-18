@@ -1,0 +1,17 @@
+# Tests of the 3.4 branch (331d9e9) that fail on PHP 8.0 to 8.4 before any change of this file's branch.
+# They predate PHP 8 support. Remove a line once its test passes.
+Symfony\Component\Validator\Tests\Constraints\DateTimeValidatorTest::testDateTimeWithDefaultFormat
+Symfony\Component\Validator\Tests\Constraints\DateTimeValidatorTest::testValidDateTimes
+Symfony\Component\Validator\Tests\Constraints\EqualToValidatorTest::testInvalidComparisonToValue
+Symfony\Component\Validator\Tests\Constraints\GreaterThanOrEqualValidatorTest::testInvalidComparisonToValue
+Symfony\Component\Validator\Tests\Constraints\GreaterThanValidatorTest::testInvalidComparisonToValue
+Symfony\Component\Validator\Tests\Constraints\IdenticalToValidatorTest::testInvalidComparisonToValue
+Symfony\Component\Validator\Tests\Constraints\LessThanOrEqualValidatorTest::testInvalidComparisonToValue
+Symfony\Component\Validator\Tests\Constraints\LessThanValidatorTest::testInvalidComparisonToValue
+Symfony\Component\Validator\Tests\Constraints\NotEqualToValidatorTest::testInvalidComparisonToValue
+Symfony\Component\Validator\Tests\Constraints\NotIdenticalToValidatorTest::testInvalidComparisonToValue
+Symfony\Component\Validator\Tests\Constraints\RangeValidatorTest::testInvalidDatesCombinedMax
+Symfony\Component\Validator\Tests\Constraints\RangeValidatorTest::testInvalidDatesCombinedMin
+Symfony\Component\Validator\Tests\Constraints\RangeValidatorTest::testInvalidDatesMax
+Symfony\Component\Validator\Tests\Constraints\RangeValidatorTest::testInvalidDatesMin
+Symfony\Component\Validator\Tests\ConstraintValidatorTest::testFormatValue

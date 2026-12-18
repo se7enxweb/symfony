@@ -86,7 +86,7 @@ class RememberMeListener implements ListenerInterface
 
         try {
             $token = $this->authenticationManager->authenticate($token);
-            if ($request->hasSession() && $request->getSession()->isStarted()) {
+            if ($request->hasSession() && ($request->getSession()->isStarted() || $request->hasPreviousSession())) {
                 $this->sessionStrategy->onAuthentication($request, $token);
             }
             $this->tokenStorage->setToken($token);

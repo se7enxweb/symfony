@@ -17,6 +17,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\ResponseHeaderBag;
 use Symfony\Component\Security\Core\Exception\UsernameNotFoundException;
+use Symfony\Component\Security\Core\User\User;
 use Symfony\Component\Security\Http\RememberMe\RememberMeServicesInterface;
 use Symfony\Component\Security\Http\RememberMe\TokenBasedRememberMeServices;
 
@@ -242,6 +243,50 @@ class TokenBasedRememberMeServicesTest extends TestCase
         $this->assertEquals('myfoodomain.foo', $cookie->getDomain());
         $this->assertEquals('/foo/path', $cookie->getPath());
         $this->assertSame(Cookie::SAMESITE_STRICT, $cookie->getSameSite());
+    }
+
+    /**
+     * @dataProvider provideRealms
+     */
+    public function testAutoLoginChecksTheRealmOfTheCookie($cookieRealm, $realm, $accepted)
+    {
+        $user = new User('foouser', 'foopass');
+        $userProvider = $this->getProvider();
+        $userProvider
+            ->expects($this->any())
+            ->method('loadUserByUsername')
+            ->with('foouser')
+            ->willReturn($user)
+        ;
+        $options = ['name' => 'foo', 'path' => null, 'domain' => null, 'always_remember_me' => true, 'lifetime' => 3600];
+
+        $token = $this->getMockBuilder('Symfony\Component\Security\Core\Authentication\Token\TokenInterface')->getMock();
+        $token->expects($this->any())->method('getUser')->willReturn($user);
+        $response = new Response();
+        $service = new TokenBasedRememberMeServices([$userProvider], 'foosecret', 'fookey', $options, null, $cookieRealm);
+        $service->loginSuccess(new Request(), $response, $token);
+
+        $request = new Request();
+        $cookies = $response->headers->getCookies();
+        $request->cookies->set('foo', $cookies[0]->getValue());
+        $service = new TokenBasedRememberMeServices([$userProvider], 'foosecret', 'fookey', $options, null, $realm);
+        $returnedToken = $service->autoLogin($request);
+
+        if ($accepted) {
+            $this->assertInstanceOf('Symfony\Component\Security\Core\Authentication\Token\RememberMeToken', $returnedToken);
+            $this->assertSame($user, $returnedToken->getUser());
+        } else {
+            $this->assertNull($returnedToken);
+            $this->assertTrue($request->attributes->get(RememberMeServicesInterface::COOKIE_ATTR_NAME)->isCleared());
+        }
+    }
+
+    public function provideRealms()
+    {
+        yield 'no realm' => [null, null, true];
+        yield 'same realm' => ['users', 'users', true];
+        yield 'another realm' => ['users', 'admins', false];
+        yield 'cookie without realm' => [null, 'users', false];
     }
 
     protected function getCookie($class, $username, $expires, $password)
