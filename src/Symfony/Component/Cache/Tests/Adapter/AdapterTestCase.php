@@ -15,6 +15,7 @@ use Cache\IntegrationTests\CachePoolTest;
 use PHPUnit\Framework\Assert;
 use Psr\Cache\CacheItemInterface;
 use Psr\Cache\CacheItemPoolInterface;
+use Psr\Cache\InvalidArgumentException;
 use Symfony\Component\Cache\CacheItem;
 use Symfony\Component\Cache\PruneableInterface;
 use Symfony\Contracts\Cache\CallbackInterface;
@@ -37,6 +38,25 @@ abstract class AdapterTestCase extends CachePoolTest
             $this->skippedTests['testDeleteItemInvalidKeys'] =
             $this->skippedTests['testDeleteItemsInvalidKeys'] = 'Keys are checked only when assert() is enabled.';
         } catch (\Exception $e) {
+        }
+    }
+
+    public function testInvalidKeyWithoutAssertions()
+    {
+        if (isset($this->skippedTests[__FUNCTION__])) {
+            $this->markTestSkipped($this->skippedTests[__FUNCTION__]);
+        }
+
+        $cache = $this->createCachePool();
+        $assertions = '-1' === \ini_get('zend.assertions') ? false : ini_set('zend.assertions', '0');
+
+        try {
+            $this->expectException(InvalidArgumentException::class);
+            $cache->getItem('user@name');
+        } finally {
+            if (false !== $assertions) {
+                ini_set('zend.assertions', $assertions);
+            }
         }
     }
 
@@ -307,6 +327,51 @@ abstract class AdapterTestCase extends CachePoolTest
         $cache->clear('foo');
         $this->assertFalse($cache->hasItem('foobar'));
         $this->assertTrue($cache->hasItem('barfoo'));
+    }
+
+    public function testClearPrefixWithUnderscore()
+    {
+        if (isset($this->skippedTests[__FUNCTION__])) {
+            $this->markTestSkipped($this->skippedTests[__FUNCTION__]);
+        }
+
+        $cache = $this->createCachePool(0, __FUNCTION__);
+        $cache->clear();
+
+        $cache->save($cache->getItem('DC2_REGION_product_region_key')->set(1));
+        $cache->save($cache->getItem('other_key')->set(2));
+
+        $this->assertTrue($cache->clear('DC2_REGION_'));
+        $this->assertFalse($cache->hasItem('DC2_REGION_product_region_key'));
+        $this->assertTrue($cache->hasItem('other_key'));
+    }
+
+    /**
+     * @dataProvider provideInvalidPrefixes
+     */
+    public function testClearWithInvalidPrefix(string $prefix)
+    {
+        if (isset($this->skippedTests[__FUNCTION__])) {
+            $this->markTestSkipped($this->skippedTests[__FUNCTION__]);
+        }
+
+        $cache = $this->createCachePool(0, __FUNCTION__);
+        $cache->clear();
+
+        $cache->save($cache->getItem('foobar')->set(1));
+
+        $this->assertFalse($cache->clear($prefix));
+        $this->assertTrue($cache->hasItem('foobar'));
+    }
+
+    public static function provideInvalidPrefixes(): iterable
+    {
+        yield 'single quote' => ["foo' OR 1=1; --"];
+        yield 'percent wildcard' => ['foo%'];
+        yield 'space' => ['foo bar'];
+        yield 'null byte' => ["foo\0bar"];
+        yield 'backslash' => ['foo\\bar'];
+        yield 'slash' => ['foo/bar'];
     }
 
     public function testWeirdDataMatchingMetadataWrappedValues()

@@ -14,10 +14,13 @@ namespace Symfony\Component\Serializer\Tests\Normalizer;
 use Doctrine\Common\Annotations\AnnotationReader;
 use PHPStan\PhpDocParser\Parser\PhpDocParser;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\PropertyInfo\Extractor\PhpDocExtractor;
 use Symfony\Component\PropertyInfo\Extractor\PhpStanExtractor;
 use Symfony\Component\PropertyInfo\Extractor\ReflectionExtractor;
+use Symfony\Component\PropertyInfo\PropertyInfoCacheExtractor;
 use Symfony\Component\PropertyInfo\PropertyInfoExtractor;
+use Symfony\Component\Serializer\Annotation\Groups;
 use Symfony\Component\Serializer\Annotation\Ignore;
 use Symfony\Component\Serializer\Exception\LogicException;
 use Symfony\Component\Serializer\Exception\RuntimeException;
@@ -569,6 +572,170 @@ class ObjectNormalizerTest extends TestCase
         return $normalizer;
     }
 
+    public function testIgnoredAttributesCannotBeWrittenThroughSetterAliases()
+    {
+        $object = new class() {
+            private $barData = 0;
+            public $bazData = 0;
+
+            public function setBarData(int $value): void
+            {
+                $this->barData = $value;
+            }
+
+            public function getBarData(): int
+            {
+                return $this->barData;
+            }
+        };
+        $normalizer = new ObjectNormalizer();
+        $normalizer->denormalize(['bArDaTa' => 42, 'bar_data' => 43, 'bar data' => 44, 'bazData' => 21], \get_class($object), null, [
+            'object_to_populate' => $object,
+            'ignored_attributes' => ['barData'],
+        ]);
+
+        $this->assertSame(0, $object->getBarData());
+        $this->assertSame(21, $object->bazData);
+    }
+
+    public function testIgnoredAttributesCannotBeWrittenThroughAdderAliases()
+    {
+        $object = new class() {
+            private $lineItems = [];
+
+            public function addLineItem(string $item): void
+            {
+                $this->lineItems[] = $item;
+            }
+
+            public function removeLineItem(string $item): void
+            {
+            }
+
+            public function getLineItems(): array
+            {
+                return $this->lineItems;
+            }
+        };
+        $normalizer = new ObjectNormalizer();
+        $normalizer->denormalize(['lInEiTeMs' => ['item']], \get_class($object), null, [
+            'object_to_populate' => $object,
+            'ignored_attributes' => ['lineItems'],
+        ]);
+
+        $this->assertSame([], $object->getLineItems());
+    }
+
+    public function testIgnoredAttributesKeepOtherMagicProperties()
+    {
+        $object = new class() {
+            public $values = [];
+
+            public function __set(string $name, $value): void
+            {
+                $this->values[$name] = $value;
+            }
+        };
+        $normalizer = new ObjectNormalizer();
+        $normalizer->denormalize(['barData' => 42, 'BarData' => 43, 'bazData' => 21], \get_class($object), null, [
+            'object_to_populate' => $object,
+            'ignored_attributes' => ['barData'],
+        ]);
+
+        $this->assertSame(['BarData' => 43, 'bazData' => 21], $object->values);
+    }
+
+    public function testIgnoredAttributesKeepCaseSensitiveProperties()
+    {
+        $object = new class() {
+            public $barData = 0;
+            public $bArDaTa = 0;
+        };
+        $normalizer = new ObjectNormalizer();
+        $normalizer->denormalize(['barData' => 42, 'bArDaTa' => 21], \get_class($object), null, [
+            'object_to_populate' => $object,
+            'ignored_attributes' => ['barData'],
+        ]);
+
+        $this->assertSame(0, $object->barData);
+        $this->assertSame(21, $object->bArDaTa);
+    }
+
+    public function testIgnoredAttributesKeepSingularAndPluralProperties()
+    {
+        $object = new class() {
+            public $category;
+            public $categories = [];
+
+            public function setCategory(?string $category): void
+            {
+                $this->category = $category;
+            }
+
+            public function addCategory(string $category): void
+            {
+                $this->categories[] = $category;
+            }
+
+            public function removeCategory(string $category): void
+            {
+            }
+        };
+        $normalizer = new ObjectNormalizer();
+        $normalizer->denormalize(['category' => 'main', 'categories' => ['a']], \get_class($object), null, [
+            'object_to_populate' => $object,
+            'ignored_attributes' => ['category'],
+        ]);
+
+        $this->assertNull($object->category);
+        $this->assertSame(['a'], $object->categories);
+
+        $normalizer->denormalize(['category' => 'main', 'categories' => ['b']], \get_class($object), null, [
+            'object_to_populate' => $object,
+            'ignored_attributes' => ['categories'],
+        ]);
+
+        $this->assertSame('main', $object->category);
+        $this->assertSame(['a'], $object->categories);
+    }
+
+    /**
+     * @dataProvider provideExcludedCollections
+     */
+    public function testExcludedCollectionCannotBeWrittenThroughAnotherNameOfItsAdder(string $class, string $key, array $context)
+    {
+        $normalizer = new ObjectNormalizer(new ClassMetadataFactory(new AnnotationLoader(new AnnotationReader())));
+
+        $object = $normalizer->denormalize([$key => ['ROLE_ADMIN']], $class, null, $context);
+
+        $this->assertSame(['ROLE_USER'], $object->getCollection());
+    }
+
+    public static function provideExcludedCollections(): iterable
+    {
+        yield 'groups' => [ObjectWithGroupedCollection::class, 'role', ['groups' => ['user']]];
+        yield 'ignored attributes' => [ObjectWithGroupedCollection::class, 'role', ['ignored_attributes' => ['roles']]];
+        yield 'ignore' => [ObjectWithIgnoredCollection::class, 'role', []];
+        yield 'irregular plural' => [ObjectWithGroupedPeople::class, 'persons', ['groups' => ['user']]];
+        yield 'property named after the adder' => [ObjectWithRoleAndRoles::class, 'role', ['groups' => ['user']]];
+    }
+
+    public function testCollectionCanBeWrittenThroughAnotherNameOfItsAdderWhenNoneIsExcluded()
+    {
+        $normalizer = new ObjectNormalizer(new ClassMetadataFactory(new AnnotationLoader(new AnnotationReader())));
+
+        $object = $normalizer->denormalize(['role' => ['ROLE_ADMIN']], ObjectWithGroupedCollection::class, null, ['groups' => ['user', 'admin']]);
+        $this->assertSame(['ROLE_USER', 'ROLE_ADMIN'], $object->getCollection());
+
+        // the name the adder is made of doesn't own the collection
+        $object = $normalizer->denormalize(['roles' => ['ROLE_ADMIN']], ObjectWithGroupedCollection::class, null, ['groups' => ['admin']]);
+        $this->assertSame(['ROLE_USER', 'ROLE_ADMIN'], $object->getCollection());
+
+        // a name that isn't a property doesn't own the collection of the property
+        $object = $normalizer->denormalize(['people' => ['ROLE_ADMIN']], ObjectWithGroupedPeople::class, null, ['groups' => ['admin']]);
+        $this->assertSame(['ROLE_USER', 'ROLE_ADMIN'], $object->getCollection());
+    }
+
     // max depth
 
     protected function getNormalizerForMaxDepth(): ObjectNormalizer
@@ -590,6 +757,72 @@ class ObjectNormalizerTest extends TestCase
         new Serializer([$normalizer]);
 
         return $normalizer;
+    }
+
+    public function testDeepObjectToPopulateDoesNotCallMethodNamedAfterUntypedAttribute()
+    {
+        $object = new class() {
+            public $data = [];
+            public $loggedOut = false;
+
+            public function __set($name, $value)
+            {
+                $this->data[$name] = $value;
+            }
+
+            public function logout()
+            {
+                $this->loggedOut = true;
+            }
+        };
+
+        foreach ([null, new ReflectionExtractor()] as $propertyTypeExtractor) {
+            $normalizer = new ObjectNormalizer(null, null, null, $propertyTypeExtractor);
+            new Serializer([$normalizer]);
+            $normalizer->denormalize(['logout' => ['foo' => 'bar']], \get_class($object), null, [
+                'object_to_populate' => $object,
+                'deep_object_to_populate' => true,
+            ]);
+        }
+
+        $this->assertFalse($object->loggedOut);
+        $this->assertSame(['logout' => ['foo' => 'bar']], $object->data);
+    }
+
+    public function testDeepObjectToPopulateReadsThroughMethodNamedAfterTypedAttribute()
+    {
+        $inner = new ObjectInner();
+        $inner->bar = 'bar';
+
+        $object = new class($inner) {
+            private $inner;
+
+            public function __construct(ObjectInner $inner)
+            {
+                $this->inner = $inner;
+            }
+
+            public function inner(): ObjectInner
+            {
+                return $this->inner;
+            }
+
+            public function setInner(ObjectInner $inner): void
+            {
+                $this->inner = $inner;
+            }
+        };
+
+        $normalizer = new ObjectNormalizer(null, null, null, new ReflectionExtractor());
+        new Serializer([$normalizer]);
+        $normalizer->denormalize(['inner' => ['foo' => 'foo']], \get_class($object), null, [
+            'object_to_populate' => $object,
+            'deep_object_to_populate' => true,
+        ]);
+
+        $this->assertSame($inner, $object->inner());
+        $this->assertSame('foo', $inner->foo);
+        $this->assertSame('bar', $inner->bar);
     }
 
     // skip null
@@ -666,6 +899,64 @@ class ObjectNormalizerTest extends TestCase
             new ObjectDummy(),
             $this->normalizer->denormalize(['non_existing' => true], ObjectDummy::class)
         );
+    }
+
+    public function testDenormalizeDoesNotLookUpUnknownAttributes()
+    {
+        $cache = new ArrayAdapter();
+        $propertyInfo = new PropertyInfoCacheExtractor(new PropertyInfoExtractor([], [new ReflectionExtractor()], [], [new ReflectionExtractor()]), $cache);
+        $normalizer = new ObjectNormalizer(null, null, null, $propertyInfo, null, null, [], $propertyInfo);
+
+        $normalizer->denormalize(['foo' => 'foo'], ObjectDummy::class);
+        $cachedValues = $cache->getValues();
+
+        $obj = $normalizer->denormalize(['foo' => 'foo', 'foo_' => 'bar', 'unknown1' => 1, 'unknown2' => 2], ObjectDummy::class);
+
+        $this->assertSame('bar', $obj->getFoo());
+        $this->assertSame($cachedValues, $cache->getValues());
+    }
+
+    public function testDenormalizeDoesNotLookUpMagicAttributes()
+    {
+        $object = new class() {
+            public $foo;
+            public $values = [];
+
+            public function __set(string $name, $value): void
+            {
+                $this->values[$name] = $value;
+            }
+        };
+        $cache = new ArrayAdapter();
+        $propertyInfo = new PropertyInfoCacheExtractor(new PropertyInfoExtractor([], [new ReflectionExtractor()], [], [new ReflectionExtractor()]), $cache);
+        $normalizer = new ObjectNormalizer(null, null, null, $propertyInfo, null, null, [], $propertyInfo);
+
+        $normalizer->denormalize(['foo' => 'foo'], \get_class($object), null, ['object_to_populate' => $object]);
+        $cachedValues = $cache->getValues();
+
+        $normalizer->denormalize(['foo' => 'foo', 'bar' => 'bar', 'baz' => 'baz'], \get_class($object), null, ['object_to_populate' => $object]);
+
+        $this->assertSame(['bar' => 'bar', 'baz' => 'baz'], $object->values);
+        $this->assertSame($cachedValues, $cache->getValues());
+    }
+
+    public function testDenormalizeLooksUpCaseVariantsByTheirDeclaredName()
+    {
+        $cache = new ArrayAdapter();
+        $propertyInfo = new PropertyInfoCacheExtractor(new PropertyInfoExtractor([], [new ReflectionExtractor()], [], [new ReflectionExtractor()]), $cache);
+        $serializer = new Serializer([new ObjectNormalizer(null, null, null, $propertyInfo, null, null, [], $propertyInfo)]);
+
+        $serializer->denormalize(['inner' => ['foo' => 'foo']], ObjectOuter::class);
+        $cachedValues = $cache->getValues();
+
+        foreach (['INNER', 'Inner', 'iNnEr'] as $attribute) {
+            $obj = $serializer->denormalize([$attribute => ['foo' => 'foo']], ObjectOuter::class);
+
+            $this->assertInstanceOf(ObjectInner::class, $obj->getInner());
+            $this->assertSame('foo', $obj->getInner()->foo);
+        }
+
+        $this->assertSame($cachedValues, $cache->getValues());
     }
 
     public function testNoTraversableSupport()
@@ -945,6 +1236,165 @@ class ObjectNormalizerTest extends TestCase
         $expected->setInner($expectedInner);
 
         $this->assertEquals($expected, $obj);
+    }
+
+    public function testDenormalizeWithPropertyPathAndWithoutGroups()
+    {
+        $classMetadataFactory = new ClassMetadataFactory(new YamlFileLoader(__DIR__.'/../Fixtures/property-path-mapping-without-groups.yaml'));
+        $normalizer = new ObjectNormalizer($classMetadataFactory, new MetadataAwareNameConverter($classMetadataFactory));
+
+        $dummy = new ObjectOuter();
+        $dummy->setInner(new ObjectInner());
+
+        $obj = $normalizer->denormalize(['inner_foo' => 'foo'], ObjectOuter::class, 'json', [
+            'object_to_populate' => $dummy,
+        ]);
+
+        $this->assertSame('foo', $obj->getInner()->foo);
+    }
+
+    public function testDenormalizeIgnoresUndeclaredPropertyPath()
+    {
+        $normalizer = new ObjectNormalizer();
+
+        $dummy = new ObjectOuter();
+        $dummy->setInner(new ObjectInner());
+
+        $obj = $normalizer->denormalize(['inner.foo' => 'foo'], ObjectOuter::class, 'json', [
+            'object_to_populate' => $dummy,
+        ]);
+
+        $this->assertNull($obj->getInner()->foo);
+    }
+
+    public function testDenormalizeIgnoresUndeclaredPropertyPathWithClassMetadata()
+    {
+        $classMetadataFactory = new ClassMetadataFactory(new YamlFileLoader(__DIR__.'/../Fixtures/property-path-mapping.yaml'));
+        $normalizer = new ObjectNormalizer($classMetadataFactory);
+
+        $dummy = new ObjectOuter();
+        $dummy->setInner(new ObjectInner());
+
+        $obj = $normalizer->denormalize(['inner.bar' => 'bar'], ObjectOuter::class, 'json', [
+            'object_to_populate' => $dummy,
+        ]);
+
+        $this->assertNull($obj->getInner()->bar);
+    }
+
+    public function testDenormalizeIgnoresUndeclaredPropertyPathIndexWithMagicSetter()
+    {
+        $object = new class() {
+            public $values = [];
+
+            public function __set($name, $value)
+            {
+            }
+        };
+
+        (new ObjectNormalizer())->denormalize(['values[first]' => 'foo'], \get_class($object), 'json', [
+            'object_to_populate' => $object,
+            'ignored_attributes' => ['values'],
+        ]);
+
+        $this->assertSame([], $object->values);
+    }
+
+    public function testDenormalizeWritesPublicPropertyRatherThanMethodOfSameName()
+    {
+        $object = new class() {
+            public $refund = false;
+            public $refunded = false;
+
+            public function refund($notify)
+            {
+                $this->refunded = true;
+            }
+        };
+
+        (new ObjectNormalizer())->denormalize(['refund' => true], \get_class($object), 'json', [
+            'object_to_populate' => $object,
+        ]);
+
+        $this->assertTrue($object->refund);
+        $this->assertFalse($object->refunded);
+    }
+
+    public function testDenormalizeWritesMagicPropertyRatherThanMethodOfSameName()
+    {
+        $object = new class() {
+            public $data = [];
+            public $deleted = false;
+
+            public function __set($name, $value)
+            {
+                $this->data[$name] = $value;
+            }
+
+            public function delete($confirm)
+            {
+                $this->deleted = true;
+            }
+        };
+
+        (new ObjectNormalizer())->denormalize(['delete' => true], \get_class($object), 'json', [
+            'object_to_populate' => $object,
+        ]);
+
+        $this->assertSame(['delete' => true], $object->data);
+        $this->assertFalse($object->deleted);
+    }
+
+    public function testDenormalizeDoesNotCallMethodNamedAfterConstructorArgument()
+    {
+        $object = new class(1) {
+            public $calls = 0;
+            private $amount;
+
+            public function __construct($amount)
+            {
+                $this->amount = $amount;
+            }
+
+            public function amount($multiplier)
+            {
+                ++$this->calls;
+            }
+        };
+
+        (new ObjectNormalizer())->denormalize(['amount' => 2], \get_class($object), 'json', [
+            'object_to_populate' => $object,
+        ]);
+
+        $this->assertSame(0, $object->calls);
+    }
+
+    public function testDenormalizeDoesNotCallMethodNamedAfterAdder()
+    {
+        $object = new class() {
+            public $calls = [];
+
+            public function addRefund($refund)
+            {
+                $this->calls[] = 'addRefund';
+            }
+
+            public function removeRefund($refund)
+            {
+                $this->calls[] = 'removeRefund';
+            }
+
+            public function refund($amount)
+            {
+                $this->calls[] = 'refund';
+            }
+        };
+
+        (new ObjectNormalizer())->denormalize(['refund' => 5], \get_class($object), 'json', [
+            'object_to_populate' => $object,
+        ]);
+
+        $this->assertSame([], $object->calls);
     }
 }
 
@@ -1243,4 +1693,131 @@ class ObjectDummyWithIgnoreAnnotationAndPrivateProperty
     public $ignored = 'ignored';
 
     private $private = 'private';
+}
+
+class ObjectWithGroupedCollection
+{
+    /** @Groups({"admin"}) */
+    private $roles = ['ROLE_USER'];
+
+    /** @Groups({"user"}) */
+    public function getRole(): string
+    {
+        return $this->roles[0];
+    }
+
+    /** @Groups({"admin"}) */
+    public function getRoles(): array
+    {
+        return $this->roles;
+    }
+
+    public function addRole(string $role): void
+    {
+        $this->roles[] = $role;
+    }
+
+    public function removeRole(string $role): void
+    {
+    }
+
+    public function getCollection(): array
+    {
+        return $this->roles;
+    }
+}
+
+class ObjectWithIgnoredCollection
+{
+    /** @Ignore */
+    private $roles = ['ROLE_USER'];
+
+    public function getRole(): string
+    {
+        return $this->roles[0];
+    }
+
+    /** @Ignore */
+    public function getRoles(): array
+    {
+        return $this->roles;
+    }
+
+    public function addRole(string $role): void
+    {
+        $this->roles[] = $role;
+    }
+
+    public function removeRole(string $role): void
+    {
+    }
+
+    /** @Ignore */
+    public function getCollection(): array
+    {
+        return $this->roles;
+    }
+}
+
+class ObjectWithGroupedPeople
+{
+    /** @Groups({"admin"}) */
+    private $people = ['ROLE_USER'];
+
+    /** @Groups({"user"}) */
+    public function getPersons(): array
+    {
+        return $this->people;
+    }
+
+    /** @Groups({"admin"}) */
+    public function getPeople(): array
+    {
+        return $this->people;
+    }
+
+    public function addPerson(string $person): void
+    {
+        $this->people[] = $person;
+    }
+
+    public function removePerson(string $person): void
+    {
+    }
+
+    /** @Ignore */
+    public function getCollection(): array
+    {
+        return $this->people;
+    }
+}
+
+class ObjectWithRoleAndRoles
+{
+    /** @Groups({"user"}) */
+    public $role = 'ROLE_USER';
+
+    /** @Groups({"admin"}) */
+    private $roles = ['ROLE_USER'];
+
+    /** @Groups({"admin"}) */
+    public function getRoles(): array
+    {
+        return $this->roles;
+    }
+
+    public function addRole(string $role): void
+    {
+        $this->roles[] = $role;
+    }
+
+    public function removeRole(string $role): void
+    {
+    }
+
+    /** @Ignore */
+    public function getCollection(): array
+    {
+        return $this->roles;
+    }
 }

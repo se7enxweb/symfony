@@ -153,6 +153,138 @@ abstract class AbstractCrawlerTestCase extends TestCase
         $this->assertEquals('foo', $crawler->filterXPath('//div')->attr('class'), '->addXmlContent() adds nodes from an XML string');
     }
 
+    public function testAddXmlContentDoesNotExpandExternalEntities()
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent(
+            '<?xml version="1.0"?>'
+            .'<!DOCTYPE r [<!ENTITY xxe SYSTEM "file:///etc/hosts">]>'
+            .'<r>&xxe;</r>'
+        );
+
+        $this->assertSame('', $crawler->text(''));
+    }
+
+    /**
+     * @dataProvider provideXmlContentWithMarkupDeclarations
+     */
+    public function testAddXmlContentIgnoresDocumentsWithMarkupDeclarationsBeforeLibxml212(string $content)
+    {
+        if (\LIBXML_VERSION >= 21200) {
+            $this->markTestSkipped('libxml 2.12+ limits the cost of entities and attribute defaults.');
+        }
+
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent($content);
+
+        $this->assertCount(0, $crawler);
+    }
+
+    public static function provideXmlContentWithMarkupDeclarations(): iterable
+    {
+        yield 'internal entity' => ['<!DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>'];
+        yield 'parameter entity' => ['<!DOCTYPE a [<!ENTITY % x "<!-- c -->"> %x;]><a/>'];
+        yield 'attribute defaults' => ['<!DOCTYPE a [<!ATTLIST b c CDATA "d">]><a><b/></a>'];
+        yield 'UTF-16' => [mb_convert_encoding('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>', 'UTF-16LE', 'UTF-8')];
+        yield 'UTF-16 after the encoding declaration' => ['<?xml version="1.0" encoding="UTF-16LE"'.mb_convert_encoding('?><!DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>', 'UTF-16LE', 'UTF-8')];
+        yield 'UTF-32' => [mb_convert_encoding('<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>', 'UTF-32BE', 'UTF-8')];
+        yield 'ISO-2022-JP' => ['<?xml version="1.0" encoding="ISO-2022-JP"?><!DOCTYPE a [<!ATT'."\e(B".'LIST b c CDATA "d">]><a><b/></a>'];
+        yield 'ISO-2022-JP after a byte order mark' => ["\xEF\xBB\xBF".'<?xml version="1.0" encoding="ISO-2022-JP"?><!DOCTYPE a [<!ENT'."\e(B".'ITY x "xx">]><a>&x;</a>'];
+        yield 'ISO-2022-KR' => ['<?xml version="1.0" encoding="ISO-2022-KR"?>'."\e$)C".'<!DOCTYPE a [<!ENT'."\x0F".'ITY x "xx">]><a>&x;</a>'];
+        yield 'UTF-7' => ['<?xml version="1.0" encoding="UTF-7"?>+ADwAIQ-DOCTYPE a +AFsAPAAh-ENTITY x +ACI-xx+ACIAPgBdAD4APA-a+AD4AJg-x+ADsAPA-/a+AD4-'];
+        yield 'EBCDIC after the encoding declaration' => ['<?xml version="1.0" encoding="IBM037"'."\x6F\x6E\x4C\x5A\xC4\xD6\xC3\xE3\xE8\xD7\xC5\x40\x81\x40\xBA\x4C\x5A\xC5\xD5\xE3\xC9\xE3\xE8\x40\xA7\x40\x7F\xA7\x7F\x6E\xBB\x6E\x4C\x81\x6E\x50\xA7\x5E\x4C\x61\x81\x6E"];
+        yield 'EBCDIC' => ["\x4C\x6F\xA7\x94\x93\x40\xA5\x85\x99\xA2\x89\x96\x95\x7E\x7F\xF1\x4B\xF0\x7F\x6F\x6E\x4C\x81\x61\x6E"];
+        yield 'contradicting encodings' => ["\xFF\xFE".mb_convert_encoding('<?xml version="1.0" encoding="UTF-16BE"?><a/>', 'UTF-16LE', 'UTF-8')];
+    }
+
+    /**
+     * @dataProvider provideXmlContentWithByteOrderMarksInKeywords
+     */
+    public function testAddXmlContentDoesNotParseDocumentsWithByteOrderMarksInKeywordsBeforeLibxml212(string $content)
+    {
+        if (\LIBXML_VERSION >= 21200) {
+            $this->markTestSkipped('libxml 2.12+ limits the cost of entities and attribute defaults.');
+        }
+
+        $internalErrors = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+
+        try {
+            $crawler = $this->createCrawler();
+            $crawler->addXmlContent($content);
+
+            $this->assertCount(0, $crawler);
+            $this->assertSame([], libxml_get_errors());
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($internalErrors);
+        }
+    }
+
+    public static function provideXmlContentWithByteOrderMarksInKeywords(): iterable
+    {
+        $utf32 = static function (string $content): string {
+            return mb_convert_encoding($content, 'UTF-32BE', 'UTF-8');
+        };
+
+        yield 'document type' => [$utf32('<!')."\0\0\xFE\xFF".$utf32('DOCTYPE a [<!ENTITY x "xx">]><a>&x;</a>')];
+        yield 'attribute list' => [$utf32('<!DOCTYPE a [<!')."\0\0\xFE\xFF".$utf32('ATTLIST b c CDATA "d">]><a><b/></a>')];
+        yield 'entity' => [$utf32('<?xml version="1.0"?><!DOCTYPE a [<!ENT')."\0\0\xFE\xFF".$utf32('ITY x "xx">]><a>&x;</a>')];
+    }
+
+    public function testAddXmlContentLoadsDocumentsWithMarkupDeclarationsSinceLibxml212()
+    {
+        if (\LIBXML_VERSION < 21200) {
+            $this->markTestSkipped('Requires libxml 2.12+.');
+        }
+
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent('<!DOCTYPE a [<!ENTITY x "xx"><!ATTLIST b c CDATA "d">]><a>&x;<b/></a>');
+
+        $this->assertSame('xx', $crawler->text());
+    }
+
+    /**
+     * @dataProvider provideAmplifyingXmlContent
+     */
+    public function testAddXmlContentIgnoresAmplifyingDocuments(string $content)
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent($content);
+
+        $this->assertCount(0, $crawler);
+    }
+
+    public static function provideAmplifyingXmlContent(): iterable
+    {
+        yield 'parameter entity' => ['<!DOCTYPE r [<!ENTITY % a "'.str_repeat('<!--c-->', 800).'">'.str_repeat('%a;', 2000).']><r/>'];
+        yield 'attribute defaults' => ['<!DOCTYPE r ['.implode('', array_map(static function ($i) { return '<!ATTLIST e a'.$i.' CDATA "v">'; }, range(1, 500))).']><r>'.str_repeat('<e/>', 500).'</r>'];
+    }
+
+    /**
+     * @requires extension iconv
+     *
+     * @dataProvider provideXmlContentWithoutMarkupDeclarations
+     */
+    public function testAddXmlContentLoadsDocumentsWithoutMarkupDeclarations(string $content)
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent($content);
+
+        $this->assertSame('ok', $crawler->filterXPath('//a')->attr('b'));
+    }
+
+    public static function provideXmlContentWithoutMarkupDeclarations(): iterable
+    {
+        yield 'document type without internal subset' => ['<!DOCTYPE a SYSTEM "a.dtd"><a b="ok"/>'];
+        yield 'declarations without document type' => ['<a b="ok"><![CDATA[<!ENTITY x "xx">]]></a>'];
+        yield 'ISO-8859-1' => ['<?xml version="1.0" encoding="ISO-8859-1"?><!DOCTYPE a SYSTEM "a.dtd"><a b="ok"/>'];
+        yield 'Shift_JIS' => ['<?xml version="1.0" encoding="Shift_JIS"?><a b="ok"/>'];
+        yield 'UTF-16' => [mb_convert_encoding('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE a SYSTEM "a.dtd"><a b="ok"/>', 'UTF-16LE', 'UTF-8')];
+        yield 'UTF-8 with a byte order mark' => ["\xEF\xBB\xBF".'<?xml version="1.0" encoding="UTF-8"?><a b="ok"/>'];
+        yield 'ISO-2022-JP' => ['<?xml version="1.0" encoding="ISO-2022-JP"?><a b="ok">'."\e\$B\x46\x7C\x4B\x5C\e(B".'</a>'];
+    }
+
     public function testAddXmlContentCharset()
     {
         $crawler = $this->createCrawler();
@@ -245,6 +377,41 @@ abstract class AbstractCrawlerTestCase extends TestCase
         $crawler->addNode($this->createNodeList()->item(0));
 
         $this->assertEquals('foo', $crawler->filterXPath('//div')->attr('class'), '->addNode() adds nodes from a \DOMNode');
+    }
+
+    public function testAddingNodesPreservesIdentityAndOrder()
+    {
+        $doc = $this->createDomDocument();
+        $nodes = [$doc->createElement('test'), $doc->createElement('test'), $doc->createElement('test')];
+        $crawler = $this->createCrawler($nodes);
+        $crawler->addNodes(array_reverse($nodes));
+        $this->assertSame($nodes, iterator_to_array($crawler));
+
+        $clone = clone $crawler;
+        $node = $doc->createElement('test');
+        $clone->addNode($node);
+        $crawler->addNode($node);
+        $this->assertSame(array_merge($nodes, [$node]), iterator_to_array($crawler));
+        $this->assertSame(array_merge($nodes, [$node]), iterator_to_array($clone));
+
+        $clone->clear();
+        $clone->addNode($nodes[0]);
+        $this->assertSame([$nodes[0]], iterator_to_array($clone));
+        $this->assertCount(4, $crawler);
+
+        $crawler->clear();
+        $otherDoc = $this->createDomDocument();
+        $other = $otherDoc->createElement('test');
+        $crawler->addNode($other);
+        $this->assertSame([$other], iterator_to_array($crawler));
+    }
+
+    public function testAddNodeWithADocumentWithoutRootElement()
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addNode(new \DOMDocument());
+
+        $this->assertCount(0, $crawler);
     }
 
     public function testClear()
@@ -485,6 +652,183 @@ abstract class AbstractCrawlerTestCase extends TestCase
         $crawler = $crawler->filterXPath('//m:group/yt:aspectRatio');
         $this->assertCount(1, $crawler, '->filterXPath() uses manually registered namespace');
         $this->assertSame('widescreen', $crawler->text());
+    }
+
+    public function testFilterXPathWithManuallyRegisteredNamespaceOverridingADiscoveredOne()
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent('<r><a:b xmlns:a="urn:1"/></r>');
+        $this->assertCount(1, $crawler->filterXPath('//a:b'));
+
+        $crawler->registerNamespace('a', 'urn:2');
+        $this->assertCount(0, $crawler->filterXPath('//a:b'));
+    }
+
+    /**
+     * @dataProvider provideNamespacesDeclaredMoreThanOnce
+     */
+    public function testFilterXPathWithNamespaceDeclaredMoreThanOnce(string $xml, string $xpath, array $expected)
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent($xml);
+
+        $this->assertSame($expected, $crawler->filterXPath($xpath)->extract(['_name']));
+    }
+
+    public static function provideNamespacesDeclaredMoreThanOnce(): iterable
+    {
+        yield 'last declaration' => ['<r><c xmlns:a="urn:1"><a:b/></c><c xmlns:a="urn:2"><a:d/></c></r>', '//a:*', ['a:d']];
+        yield 'declaration in scope of the last element' => ['<r><c xmlns:a="urn:1"><e xmlns:a="urn:2"><a:d/></e><a:b/></c><f/></r>', '//a:*', ['a:b']];
+        yield 'default namespace' => ['<r xmlns:x="urn:x"><b xmlns="urn:1"/><c xmlns="urn:2"><d/></c></r>', '//default:*', ['c', 'd']];
+        yield 'default namespace in scope of the last element' => ['<r xmlns="urn:1" xmlns:x="urn:x"><c xmlns="urn:2"><d/></c><b/></r>', '//default:*', ['r', 'b']];
+        yield 'xml prefix' => ['<r xmlns:a="urn:1"><a:b xml:lang="en"/></r>', '//*[@xml:lang]', ['a:b']];
+    }
+
+    /**
+     * @dataProvider provideNamespacesInScopeOfTheContextNodes
+     */
+    public function testFilterXPathWithNamespacesInScopeOfTheContextNodes(string $xml, string $xpath, array $expected)
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent($xml);
+
+        $this->assertSame($expected, $crawler->children()->filterXPath($xpath)->extract(['_name']));
+    }
+
+    public static function provideNamespacesInScopeOfTheContextNodes(): iterable
+    {
+        yield 'declaration in scope of each context node' => ['<r><c xmlns:a="urn:1"><a:b/></c><c xmlns:a="urn:2"><a:d/></c></r>', '//a:*', ['a:b', 'a:d']];
+        yield 'discovered declaration for the next context node' => ['<r><c xmlns:a="urn:1"><a:b/></c><c><a:d xmlns:a="urn:2"/></c></r>', '//a:*', ['a:b', 'a:d']];
+        yield 'default namespace' => ['<r xmlns:x="urn:x"><c xmlns="urn:1"><d/></c><c xmlns="urn:2"><e/></c></r>', '//default:*', ['c', 'e']];
+        yield 'prefix of the default namespace' => ['<r xmlns="urn:1" xmlns:default="urn:2"><default:b/><c/></r>', '//default:*', ['default:b']];
+        yield 'non-ASCII prefix' => ['<r><c xmlns:é="urn:1"><é:b/></c><c xmlns:é="urn:2"><é:d/></c></r>', '//é:*', ['é:b', 'é:d']];
+        yield 'declaration on the previous context node only' => ['<r xmlns:a="urn:1"><c xmlns:a="urn:2"><a:b/></c><c><a:d/></c></r>', '//a:*', ['a:b', 'a:d']];
+    }
+
+    public function testFilterXPathWithNamespacesInScopeOfContextNodesAtSeveralDepths()
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent('<r xmlns:a="urn:1"><x xmlns:a="urn:2"><c><a:b/></c><y><c><a:d/></c></y></x><c><a:e/></c><y><c><a:f/></c></y></r>');
+
+        $this->assertSame(['a:b', 'a:d', 'a:e', 'a:f'], $crawler->filterXPath('//c')->filterXPath('//a:*')->extract(['_name']));
+    }
+
+    public function testFilterXPathWithNamespaceOfAnAncestorDetachedFromItsDeclaration()
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent('<r xmlns:a="urn:1"><a:x><c><a:b/></c></a:x><a:d xmlns:a="urn:2"/></r>');
+
+        $c = $crawler->filterXPath('//c');
+        $x = $c->getNode(0)->parentNode;
+        $x->parentNode->removeChild($x);
+
+        $this->assertSame(['a:b'], $c->filterXPath('//a:*')->extract(['_name']));
+        $this->assertSame(['a:b'], $this->createCrawler([$x, $c->getNode(0)])->filterXPath('//a:*')->extract(['_name']));
+        $this->assertSame(['a:b'], $this->createCrawler([$c->getNode(0), $x])->filterXPath('//a:*')->extract(['_name']));
+    }
+
+    public function testFilterXPathWithPrefixOfAnEntityDeclaredWhereItIsReferenced()
+    {
+        if (\LIBXML_VERSION < 21200) {
+            $this->markTestSkipped('libxml < 2.12 doesn\'t load documents that declare entities.');
+        }
+
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent('<!DOCTYPE r [<!ENTITY e "<a:x><c><a:b xmlns:a=\'urn:1\'/></c></a:x>">]><r xmlns:a="urn:1">&e;&e;</r>', 'UTF-8', \LIBXML_NOENT);
+
+        $this->assertSame(['a:b', 'a:b'], $crawler->children()->filterXPath('//a:b')->extract(['_name']));
+        $this->assertSame(['a:b', 'a:b'], $crawler->filterXPath('//c')->filterXPath('//a:b')->extract(['_name']));
+        $this->assertSame(['a:b'], $crawler->filterXPath('//c')->first()->filterXPath('//a:b')->extract(['_name']));
+    }
+
+    public function testFilterXPathWithManuallyRegisteredNamespaceOverriddenByTheContextNode()
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent('<r><c xmlns:a="urn:1"><a:b/></c><c><a:d xmlns:a="urn:2"/><a:e xmlns:a="urn:3"/></c></r>');
+        $crawler->registerNamespace('a', 'urn:2');
+
+        $this->assertSame(['a:d'], $crawler->filterXPath('//a:*')->extract(['_name']));
+        $this->assertSame(['a:b', 'a:d'], $crawler->children()->filterXPath('//a:*')->extract(['_name']));
+    }
+
+    public function testEvaluateWithNamespacesInScopeOfTheContextNodes()
+    {
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent('<r><c xmlns:a="urn:1"><a:b/></c><c><a:d xmlns:a="urn:2"/></c><c/></r>');
+
+        $this->assertSame(['a:b', 'a:d', ''], $crawler->children()->evaluate('name(.//a:*)'));
+    }
+
+    public function testFilterXPathWithNamespaceInLinearTime()
+    {
+        $xml = '<feed xmlns="urn:feed"';
+        for ($i = 0; $i < 1000; ++$i) {
+            $xml .= ' xmlns:n'.$i.'="urn:n'.$i.'"';
+        }
+        $xml .= '><a:entry xmlns:a="urn:a"/>'.str_repeat('<entry/>', 1000).'</feed>';
+
+        $start = microtime(true);
+        (new \DOMDocument())->loadXML($xml);
+        $parsingTime = microtime(true) - $start;
+
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent($xml);
+
+        $start = microtime(true);
+        $this->assertCount(1, $crawler->filterXPath('//a:entry'));
+        $this->assertCount(1, $crawler->filterXPath('//default:feed'));
+        $filteringTime = microtime(true) - $start;
+
+        $this->assertLessThan(10 * $parsingTime + 1, $filteringTime);
+    }
+
+    public function testFilterXPathWithManyNamespacesInScopeInLinearTime()
+    {
+        $xml = '<feed xmlns="urn:feed"';
+        for ($i = 0; $i < 2000; ++$i) {
+            $xml .= ' xmlns:n'.$i.'="urn:n'.$i.'"';
+        }
+        $xml .= '><a:entry xmlns:a="urn:a"/>'.str_repeat('<entry/>', 1000).'</feed>';
+
+        $start = microtime(true);
+        (new \DOMDocument())->loadXML($xml);
+        $parsingTime = microtime(true) - $start;
+
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent($xml);
+        $entries = $crawler->children();
+
+        $start = microtime(true);
+        $this->assertCount(1, $entries->filterXPath('a:entry'));
+        $this->assertCount(1001, $entries->evaluate('self::*'));
+        $filteringTime = microtime(true) - $start;
+
+        $this->assertLessThan(10 * $parsingTime + 1, $filteringTime);
+    }
+
+    public function testFilterXPathWithManyContextNodesUnderManyNamespacesInLinearTime()
+    {
+        $xml = '<feed';
+        for ($i = 0; $i < 10000; ++$i) {
+            $xml .= ' xmlns:n'.$i.'="urn:n'.$i.'"';
+        }
+        // the default namespace of the entries keeps parsing them in linear time with older versions of libxml
+        $xml .= ' xmlns:a="urn:a"><entries xmlns="urn:entries"><a:entry/><b:entry xmlns:b="urn:b"/>'.str_repeat('<entry/>', 30000).'</entries></feed>';
+
+        $start = microtime(true);
+        (new \DOMDocument())->loadXML($xml);
+        $parsingTime = microtime(true) - $start;
+
+        $crawler = $this->createCrawler();
+        $crawler->addXmlContent($xml);
+        $entries = $crawler->children()->children();
+
+        $start = microtime(true);
+        $this->assertCount(1, $entries->filterXPath('a:entry'));
+        $this->assertCount(1, $entries->filterXPath('b:entry'));
+        $filteringTime = microtime(true) - $start;
+
+        $this->assertLessThan(10 * $parsingTime + 1, $filteringTime);
     }
 
     public function testFilterXPathWithAnUrl()

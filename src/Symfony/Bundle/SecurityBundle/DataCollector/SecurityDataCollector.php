@@ -207,6 +207,10 @@ class SecurityDataCollector extends DataCollector implements LateDataCollectorIn
                 // generate exit impersonation path from current request
                 if ($this->data['impersonated'] && null !== $switchUserConfig = $firewallConfig->getSwitchUser()) {
                     $exitPath = $request->getRequestUri();
+
+                    // a leading "//" or "/\", even with tabs or newlines in between, would make the path point to another host
+                    $exitPath = preg_replace(['#^/[\t\n\r]*+\K/#', '#^/[\t\n\r]*+\K\\\\#'], ['%2F', '%5C'], $exitPath);
+
                     $exitPath .= null === $request->getQueryString() ? '?' : '&';
                     $exitPath .= sprintf('%s=%s', urlencode($switchUserConfig['parameter']), SwitchUserListener::EXIT_VALUE);
 

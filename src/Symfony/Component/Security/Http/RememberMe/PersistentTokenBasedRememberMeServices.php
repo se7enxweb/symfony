@@ -53,7 +53,7 @@ class PersistentTokenBasedRememberMeServices extends AbstractRememberMeServices
         parent::cancelCookie($request);
 
         // Delete cookie from the tokenProvider
-        if (null !== ($cookie = $request->cookies->get($this->options['name']))
+        if (\is_string($cookie = $request->cookies->all()[$this->options['name']] ?? null)
             && 2 === \count($parts = $this->decodeCookie($cookie))
         ) {
             [$series] = $parts;
@@ -153,7 +153,7 @@ class PersistentTokenBasedRememberMeServices extends AbstractRememberMeServices
 
     private function generateHash(string $tokenValue): string
     {
-        return self::HASHED_TOKEN_PREFIX.hash_hmac('sha256', $tokenValue, $this->getSecret());
+        return self::HASHED_TOKEN_PREFIX.hash_hmac('sha256', $tokenValue, $this->getRealmSecret() ?? $this->getSecret());
     }
 
     private function isTokenValueValid(PersistentTokenInterface $persistentToken, string $tokenValue): bool
@@ -162,6 +162,6 @@ class PersistentTokenBasedRememberMeServices extends AbstractRememberMeServices
             return hash_equals($persistentToken->getTokenValue(), $this->generateHash($tokenValue));
         }
 
-        return hash_equals($persistentToken->getTokenValue(), $tokenValue);
+        return null === $this->getRealmSecret() && hash_equals($persistentToken->getTokenValue(), $tokenValue);
     }
 }

@@ -12,6 +12,8 @@
 namespace Symfony\Bundle\SecurityBundle\Tests\DependencyInjection;
 
 use PHPUnit\Framework\TestCase;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\Bridge\PhpUnit\ExpectDeprecationTrait;
 use Symfony\Bundle\FrameworkBundle\DependencyInjection\FrameworkExtension;
 use Symfony\Bundle\SecurityBundle\DependencyInjection\Security\Factory\FirewallListenerFactoryInterface;
@@ -24,15 +26,20 @@ use Symfony\Bundle\SecurityBundle\Tests\Functional\Bundle\GuardedBundle\AppCusto
 use Symfony\Component\Config\Definition\Builder\NodeDefinition;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
+use Symfony\Component\DependencyInjection\Compiler\AutowirePass;
+use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\Compiler\ResolveChildDefinitionsPass;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\ExpressionLanguage\Expression;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\RequestMatcherInterface;
+use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Core\User\InMemoryUserChecker;
+use Symfony\Component\Security\Core\User\InMemoryUserProvider;
 use Symfony\Component\Security\Core\User\UserCheckerInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Component\Security\Core\User\UserProviderInterface;
@@ -40,6 +47,10 @@ use Symfony\Component\Security\Http\Authenticator\AuthenticatorInterface;
 use Symfony\Component\Security\Http\Authenticator\HttpBasicAuthenticator;
 use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
 use Symfony\Component\Security\Http\Authenticator\Passport\PassportInterface;
+use Symfony\Component\Security\Http\Event\LogoutEvent;
+use Symfony\Component\Security\Http\Event\TokenDeauthenticatedEvent;
+use Symfony\Component\Security\Http\RememberMe\AbstractRememberMeHandler;
+use Symfony\Component\Security\Http\RememberMe\RememberMeDetails;
 
 class SecurityExtensionTest extends TestCase
 {
@@ -175,6 +186,72 @@ class SecurityExtensionTest extends TestCase
         $this->assertSame(['stateless_firewall'], $definition->getArgument(2));
     }
 
+    /**
+     * @group legacy
+     */
+    public function testRememberMeUsesTheFirewallSessionStrategy()
+    {
+        $container = $this->getRawContainer();
+        $container->loadFromExtension('security', [
+            'providers' => ['default' => ['id' => 'foo']],
+            'firewalls' => [
+                'main' => ['pattern' => '^/', 'form_login' => null, 'remember_me' => []],
+                'api' => ['pattern' => '^/', 'stateless' => true, 'form_login' => null, 'remember_me' => []],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertSame('security.authentication.session_strategy.main', (string) $container->getDefinition('security.authentication.listener.rememberme.main')->getArgument(6));
+        $this->assertSame('security.authentication.session_strategy.api', (string) $container->getDefinition('security.authentication.listener.rememberme.api')->getArgument(6));
+        $this->assertSame('security.authentication.session_strategy_noop', (string) $container->getAlias('security.authentication.session_strategy.api'));
+    }
+
+    /**
+     * @group legacy
+     *
+     * @testWith [true]
+     *           [false]
+     */
+    public function testGuardHandlerIsPassedTheUserCheckersOfTheFirewalls(bool $authenticatorManagerEnabled)
+    {
+        $container = $this->getRawContainer();
+        $container->register('app.user_checker', TestUserChecker::class);
+
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => $authenticatorManagerEnabled,
+            'providers' => [
+                'default' => ['id' => 'foo'],
+            ],
+
+            'firewalls' => [
+                'no_security' => [
+                    'pattern' => '^/public',
+                    'security' => false,
+                ],
+                'some_firewall' => [
+                    'pattern' => '^/admin',
+                    'http_basic' => null,
+                    'user_checker' => 'app.user_checker',
+                ],
+                'stateless_firewall' => [
+                    'pattern' => '/.*',
+                    'stateless' => true,
+                    'http_basic' => null,
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $locator = $container->getDefinition('security.authentication.guard_handler')->getArgument(3);
+        $userCheckers = $container->getDefinition((string) $locator)->getArgument(0);
+
+        $this->assertSame(['some_firewall', 'stateless_firewall'], array_keys($userCheckers));
+        $this->assertSame(TestUserChecker::class, $container->findDefinition((string) $userCheckers['some_firewall']->getValues()[0])->getClass());
+        $this->assertSame(InMemoryUserChecker::class, $container->findDefinition((string) $userCheckers['stateless_firewall']->getValues()[0])->getClass());
+    }
+
     public function testSwitchUserNotStatelessOnStatelessFirewall()
     {
         $container = $this->getRawContainer();
@@ -265,6 +342,116 @@ class SecurityExtensionTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
+    /**
+     * @dataProvider provideRememberMeProviderConfigs
+     */
+    public function testRememberMeUsesTheProviderOfTheAuthenticatorsThatSupportIt(array $firewall, string $expectedProvider)
+    {
+        $container = $this->getRawContainer();
+        $container->register(TestAuthenticator::class);
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => [
+                'first' => ['id' => 'foo'],
+                'second' => ['id' => 'bar'],
+            ],
+            'firewalls' => [
+                'main' => $firewall + ['remember_me' => ['secret' => 'baz']],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertEquals(new Reference($expectedProvider), $container->getDefinition('security.authenticator.remember_me_handler.main')->getArgument(1));
+    }
+
+    public static function provideRememberMeProviderConfigs(): iterable
+    {
+        $first = 'foo';
+        $second = 'bar';
+
+        yield 'provider of the firewall' => [['provider' => 'first', 'form_login' => null], $first];
+        yield 'provider of the authenticator' => [['provider' => 'first', 'form_login' => ['provider' => 'second']], $second];
+        yield 'provider of the authenticator, with login throttling' => [['provider' => 'first', 'form_login' => ['provider' => 'second'], 'login_throttling' => ['limiter' => 'app.limiter']], $second];
+        yield 'another provider for http_basic' => [['entry_point' => 'form_login', 'form_login' => ['provider' => 'second'], 'http_basic' => ['provider' => 'first']], $second];
+        yield 'another provider for x509' => [['entry_point' => 'form_login', 'form_login' => ['provider' => 'second'], 'x509' => ['provider' => 'first']], $second];
+        yield 'another provider for remote_user' => [['entry_point' => 'form_login', 'form_login' => ['provider' => 'second'], 'remote_user' => ['provider' => 'first']], $second];
+        yield 'custom authenticator' => [['provider' => 'second', 'custom_authenticators' => [TestAuthenticator::class]], $second];
+        yield 'custom authenticator and form_login' => [['provider' => 'second', 'entry_point' => 'form_login', 'form_login' => null, 'custom_authenticators' => [TestAuthenticator::class]], $second];
+        yield 'no authenticator that supports remember-me' => [['provider' => 'second', 'http_basic' => ['provider' => 'first']], $second];
+        yield 'user_providers option' => [['form_login' => ['provider' => 'first'], 'remember_me' => ['secret' => 'baz', 'user_providers' => ['second']]], $first];
+    }
+
+    /**
+     * @group legacy
+     */
+    public function testRememberMeUsesAllProvidersForCustomAuthenticatorsWithoutProvider()
+    {
+        $this->expectDeprecation('Since symfony/security-bundle 5.4: Not configuring explicitly the provider for the "main" firewall is deprecated because it\'s ambiguous as there is more than one registered provider. Set the "provider" key to one of the configured providers, even if your custom authenticators don\'t use it.');
+
+        $container = $this->getRawContainer();
+        $container->register(TestAuthenticator::class);
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => [
+                'first' => ['id' => 'foo'],
+                'second' => ['id' => 'bar'],
+            ],
+            'firewalls' => [
+                'main' => [
+                    'custom_authenticators' => [TestAuthenticator::class],
+                    'remember_me' => ['secret' => 'baz'],
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertEquals(new Reference('security.user_providers'), $container->getDefinition('security.authenticator.remember_me_handler.main')->getArgument(1));
+    }
+
+    /**
+     * @dataProvider provideRememberMeConfigsWithDifferentProviders
+     */
+    public function testRememberMeRejectsDifferentProvidersForTheAuthenticatorsThatSupportIt(array $firewall, string $expectedMessage)
+    {
+        $container = $this->getRawContainer();
+        $container->register(TestAuthenticator::class);
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => [
+                'first' => ['id' => 'foo'],
+                'second' => ['id' => 'bar'],
+            ],
+            'firewalls' => [
+                'main' => $firewall + ['remember_me' => ['secret' => 'baz']],
+            ],
+        ]);
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage($expectedMessage);
+
+        $container->compile();
+    }
+
+    public static function provideRememberMeConfigsWithDifferentProviders(): iterable
+    {
+        $loginLink = ['check_route' => 'login_check', 'signature_properties' => ['id']];
+
+        yield 'form_login and login_link' => [
+            ['entry_point' => 'form_login', 'form_login' => ['provider' => 'first'], 'login_link' => $loginLink + ['provider' => 'second']],
+            'Remember-me on firewall "main" needs the "login_link", "form_login" authenticators to use the same user provider.',
+        ];
+        yield 'form_login and the provider of the firewall for login_link' => [
+            ['provider' => 'second', 'entry_point' => 'form_login', 'form_login' => ['provider' => 'first'], 'login_link' => $loginLink],
+            'Remember-me on firewall "main" needs the "login_link", "form_login" authenticators to use the same user provider.',
+        ];
+        yield 'form_login and the provider of the firewall for custom authenticators' => [
+            ['provider' => 'second', 'entry_point' => 'form_login', 'form_login' => ['provider' => 'first'], 'custom_authenticators' => [TestAuthenticator::class]],
+            'Remember-me on firewall "main" needs the "custom_authenticators", "form_login" authenticators to use the same user provider.',
+        ];
+    }
+
     public function testRegisterRequestMatchersWithAllowIfExpression()
     {
         $container = $this->getRawContainer();
@@ -305,6 +492,106 @@ class SecurityExtensionTest extends TestCase
             new IteratorArgument([new Reference($expressionId)]),
             $container->getDefinition('security.cache_warmer.expression')->getArgument(0)
         );
+    }
+
+    /**
+     * @dataProvider provideFalsyAllowIf
+     */
+    public function testFalsyAllowIfIsKeptAsAnExpression($allowIf, string $expectedExpression)
+    {
+        $container = $this->getRawContainer();
+        $container->setParameter('closed', false);
+
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => [
+                'default' => ['id' => 'foo'],
+            ],
+            'firewalls' => [
+                'some_firewall' => [
+                    'pattern' => '/.*',
+                    'http_basic' => [],
+                ],
+            ],
+            'access_control' => [
+                ['path' => '/', 'allow_if' => $allowIf],
+            ],
+        ]);
+
+        $container->compile();
+        $args = $container->getDefinition('security.access_map')->getMethodCalls()[0][1];
+        $this->assertCount(1, $args[1]);
+        $this->assertSame($expectedExpression, $container->getDefinition((string) $args[1][0])->getArgument(0));
+    }
+
+    public static function provideFalsyAllowIf(): iterable
+    {
+        yield 'false' => [false, 'false'];
+        yield 'true' => [true, 'true'];
+        yield 'int 0' => [0, '0'];
+        yield 'string 0' => ['0', '0'];
+        yield 'parameter' => ['%closed%', 'false'];
+    }
+
+    public function testAccessControlRuleRestrictedToGetAppliesToHeadRequests()
+    {
+        $container = $this->getRawContainer();
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => [
+                'default' => ['id' => 'foo'],
+            ],
+            'firewalls' => [
+                'main' => ['pattern' => '^/', 'http_basic' => []],
+            ],
+            'access_control' => [
+                ['path' => '^/admin', 'roles' => 'ROLE_ADMIN', 'methods' => ['GET']],
+                ['path' => '^/upload', 'roles' => 'ROLE_USER', 'methods' => ['POST']],
+            ],
+        ]);
+        $container->compile();
+
+        [$adminRule, $uploadRule] = $container->getDefinition('security.access_map')->getMethodCalls();
+
+        $matcher = $this->createRequestMatcher($container, $adminRule[1][0]);
+        $this->assertTrue($matcher->matches(Request::create('/admin', 'GET')));
+        $this->assertTrue($matcher->matches(Request::create('/admin', 'HEAD')));
+
+        $matcher = $this->createRequestMatcher($container, $uploadRule[1][0]);
+        $this->assertFalse($matcher->matches(Request::create('/upload', 'HEAD')));
+        $this->assertTrue($matcher->matches(Request::create('/upload', 'POST')));
+    }
+
+    public function testFirewallRestrictedToMethodsOnly()
+    {
+        $container = $this->getRawContainer();
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => [
+                'default' => ['id' => 'foo'],
+            ],
+            'firewalls' => [
+                'preflight' => ['methods' => ['OPTIONS'], 'security' => false],
+                'main' => ['http_basic' => []],
+            ],
+        ]);
+        $container->compile();
+
+        $map = $container->getDefinition('security.firewall.map')->getArgument(1)->getValues();
+        $this->assertNull($map['security.firewall.map.context.main']);
+
+        $matcher = $this->createRequestMatcher($container, $map['security.firewall.map.context.preflight']);
+        $this->assertTrue($matcher->matches(Request::create('/api', 'OPTIONS')));
+        $this->assertFalse($matcher->matches(Request::create('/api', 'GET')));
+        $this->assertFalse($matcher->matches(Request::create('/api', 'POST')));
+    }
+
+    private function createRequestMatcher(ContainerBuilder $container, $reference): RequestMatcherInterface
+    {
+        $definition = $container->getDefinition((string) $reference);
+        $class = $definition->getClass();
+
+        return new $class(...$definition->getArguments());
     }
 
     public function testRemovesExpressionCacheWarmerDefinitionIfNoExpressions()
@@ -465,6 +752,57 @@ class SecurityExtensionTest extends TestCase
         $this->assertTrue(true, 'Ip addresses is successfully consumed: '.(\is_string($ips) ? $ips : json_encode($ips)));
     }
 
+    public function testRememberMeCookieIsClearedByTheFirewallsOfItsContext()
+    {
+        $container = $this->getRawContainer();
+
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => [
+                'default' => ['id' => 'foo'],
+            ],
+            'firewalls' => [
+                'admin' => ['pattern' => '^/admin', 'context' => 'shared', 'http_basic' => [], 'logout' => ['path' => '/admin/logout']],
+                'api' => ['pattern' => '^/api', 'context' => 'shared', 'stateless' => true, 'http_basic' => []],
+                'public' => ['pattern' => '^/public', 'context' => 'shared', 'security' => false],
+                'other' => ['pattern' => '^/other', 'form_login' => ['check_path' => '/other/login_check'], 'remember_me' => ['secret' => 'very']],
+                'main' => ['context' => 'shared', 'form_login' => [], 'remember_me' => ['secret' => 'very']],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertSame([
+            ['dispatcher' => 'security.event_dispatcher.admin', 'event' => LogoutEvent::class, 'method' => 'clearCookie'],
+            ['dispatcher' => 'security.event_dispatcher.admin', 'event' => TokenDeauthenticatedEvent::class, 'method' => 'clearCookie'],
+        ], $container->getDefinition('security.listener.remember_me.main')->getTag('kernel.event_listener'));
+        $this->assertSame([], $container->getDefinition('security.listener.remember_me.other')->getTag('kernel.event_listener'));
+    }
+
+    public function testSessionIsMigratedOnLogoutWhenItIsNotInvalidated()
+    {
+        $container = $this->getRawContainer();
+
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => [
+                'default' => ['id' => 'foo'],
+            ],
+            'firewalls' => [
+                'invalidated' => ['pattern' => '^/invalidated', 'http_basic' => [], 'logout' => ['path' => '/invalidated/logout']],
+                'migrated' => ['pattern' => '^/migrated', 'http_basic' => [], 'logout' => ['path' => '/migrated/logout', 'invalidate_session' => false]],
+                'stateless' => ['pattern' => '^/stateless', 'stateless' => true, 'http_basic' => [], 'logout' => ['path' => '/stateless/logout', 'invalidate_session' => false]],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertSame([], $container->getDefinition('security.logout.listener.session.invalidated')->getArguments());
+        $this->assertSame([false], $container->getDefinition('security.logout.listener.session.migrated')->getArguments());
+        $this->assertSame([['dispatcher' => 'security.event_dispatcher.migrated']], $container->getDefinition('security.logout.listener.session.migrated')->getTag('kernel.event_subscriber'));
+        $this->assertFalse($container->hasDefinition('security.logout.listener.session.stateless'));
+    }
+
     public function testCustomRememberMeHandler()
     {
         $container = $this->getRawContainer();
@@ -486,6 +824,99 @@ class SecurityExtensionTest extends TestCase
         $this->assertEquals([['firewall' => 'default']], $handler->getTag('security.remember_me_handler'));
     }
 
+    public function testCustomRememberMeHandlerGetsTheOptionsOfTheFirewall()
+    {
+        $container = $this->getRawContainer();
+
+        $container->register('custom_remember_me', TestRememberMeHandler::class)
+            ->setArguments([new Reference('user_provider'), new Reference('request_stack')]);
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'firewalls' => [
+                'default' => [
+                    'remember_me' => [
+                        'secret' => 'very',
+                        'service' => 'custom_remember_me',
+                        'name' => 'MYCOOKIE',
+                        'lifetime' => 3600,
+                        'secure' => true,
+                        'samesite' => 'strict',
+                    ],
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $options = $container->getDefinition('security.authenticator.remember_me_handler.default')->getArgument(2);
+        $this->assertSame('MYCOOKIE', $options['name']);
+        $this->assertSame(3600, $options['lifetime']);
+        $this->assertTrue($options['secure']);
+        $this->assertSame('strict', $options['samesite']);
+        $this->assertSame([], $container->getDefinition('custom_remember_me')->getArguments()[2] ?? []);
+    }
+
+    public function testCustomRememberMeHandlerKeepsItsOwnOptions()
+    {
+        $container = $this->getRawContainer();
+
+        $container->register('custom_remember_me', TestRememberMeHandler::class)
+            ->setArguments([new Reference('user_provider'), new Reference('request_stack')])
+            ->setArgument('$options', ['lifetime' => 60]);
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'firewalls' => [
+                'default' => [
+                    'remember_me' => [
+                        'secret' => 'very',
+                        'service' => 'custom_remember_me',
+                        'lifetime' => 3600,
+                        'secure' => true,
+                    ],
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $options = $container->getDefinition('security.authenticator.remember_me_handler.default')->getArgument('$options');
+        $this->assertSame(60, $options['lifetime']);
+        $this->assertTrue($options['secure']);
+    }
+
+    public function testAutowiredCustomRememberMeHandlerKeepsTheDefaultValueOfItsOptions()
+    {
+        $container = $this->getRawContainer();
+        $container->addCompilerPass(new AutowirePass(), PassConfig::TYPE_OPTIMIZE, 1);
+
+        $container->register('test.user_provider', InMemoryUserProvider::class);
+        $container->setAlias(UserProviderInterface::class, 'test.user_provider');
+        $container->register('request_stack', RequestStack::class);
+        $container->setAlias(RequestStack::class, 'request_stack');
+        $container->register('logger', NullLogger::class);
+        $container->setAlias(LoggerInterface::class, 'logger');
+        $container->register('custom_remember_me', TestRememberMeHandlerWithDefaultOptions::class)->setAutowired(true);
+        $container->setAlias('test.remember_me_handler', 'security.authenticator.remember_me_handler.default')->setPublic(true);
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'firewalls' => [
+                'default' => [
+                    'remember_me' => [
+                        'secret' => 'very',
+                        'service' => 'custom_remember_me',
+                        'secure' => true,
+                    ],
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $options = $container->get('test.remember_me_handler')->getOptions();
+        $this->assertSame(60, $options['lifetime']);
+        $this->assertTrue($options['secure']);
+    }
+
     public function testSecretRememberMeHasher()
     {
         $container = $this->getRawContainer();
@@ -504,6 +935,156 @@ class SecurityExtensionTest extends TestCase
 
         $handler = $container->getDefinition('security.authenticator.remember_me_signature_hasher.default');
         $this->assertSame('very', $handler->getArgument(2));
+    }
+
+    public function testRememberMeSignaturesAreBoundToTheUserProvider()
+    {
+        $container = $this->getRawContainer();
+
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => [
+                'first' => ['id' => 'foo'],
+                'second' => ['id' => 'bar'],
+            ],
+            'firewalls' => [
+                'main' => [
+                    'provider' => 'second',
+                    'form_login' => null,
+                    'remember_me' => ['secret' => 'very'],
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $hasher = $container->getDefinition('security.authenticator.remember_me_signature_hasher.main');
+        $this->assertSame('remember_me:bar', $hasher->getArgument('$purpose'));
+        $this->assertCount(5, array_filter(array_keys($hasher->getArguments()), 'is_int'));
+    }
+
+    /**
+     * @dataProvider provideLoginLinkPurposes
+     */
+    public function testLoginLinkSignaturesAreBoundToTheUserProviderWhenThereAreSeveral(array $providers, string $expectedPurpose)
+    {
+        $container = $this->getRawContainer();
+
+        $container->register('cache.app', \stdClass::class);
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => $providers,
+            'firewalls' => [
+                'main' => [
+                    'provider' => 'first',
+                    'login_link' => ['check_route' => 'login_check', 'signature_properties' => ['id']],
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $arguments = $container->getDefinition('security.authenticator.login_link_signature_hasher.main')->getArguments();
+        $this->assertSame($expectedPurpose, $arguments['$purpose'] ?? $arguments[5]);
+    }
+
+    public static function provideLoginLinkPurposes(): iterable
+    {
+        yield 'one provider' => [['first' => ['id' => 'foo']], 'login_link'];
+        yield 'several providers' => [['first' => ['id' => 'foo'], 'second' => ['id' => 'bar']], 'login_link:foo'];
+    }
+
+    /**
+     * @dataProvider providePersistentRememberMeRealms
+     */
+    public function testPersistentRememberMeTokensAreBoundToTheUserProviderWhenThereAreSeveral(array $providers, ?string $expectedRealm)
+    {
+        $container = $this->getRawContainer();
+
+        $container->register('token_provider', \stdClass::class);
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => true,
+            'providers' => $providers,
+            'firewalls' => [
+                'main' => [
+                    'provider' => 'first',
+                    'form_login' => null,
+                    'remember_me' => ['token_provider' => 'token_provider'],
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertSame($expectedRealm, $container->getDefinition('security.authenticator.remember_me_handler.main')->getArgument(7));
+    }
+
+    public static function providePersistentRememberMeRealms(): iterable
+    {
+        yield 'one provider' => [['first' => ['id' => 'foo']], null];
+        yield 'several providers' => [['first' => ['id' => 'foo'], 'second' => ['id' => 'bar']], 'foo'];
+    }
+
+    /**
+     * @group legacy
+     *
+     * @dataProvider provideLegacyRememberMeRealms
+     */
+    public function testLegacyRememberMeServicesAreBoundToTheirUserProvidersWhenThereAreSeveral(array $providers, array $rememberMe, string $servicesId, ?string $expectedRealm)
+    {
+        $container = $this->getRawContainer();
+
+        $container->register('token_provider', \stdClass::class);
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => false,
+            'providers' => $providers,
+            'firewalls' => [
+                'main' => [
+                    'provider' => 'first',
+                    'form_login' => null,
+                    'remember_me' => $rememberMe + ['secret' => 'baz'],
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertSame($expectedRealm, $container->getDefinition($servicesId)->getArguments()['$realm'] ?? null);
+    }
+
+    public static function provideLegacyRememberMeRealms(): iterable
+    {
+        $providers = ['first' => ['id' => 'foo'], 'second' => ['id' => 'bar']];
+
+        yield 'one provider' => [['first' => ['id' => 'foo']], [], 'security.authentication.rememberme.services.simplehash.main', null];
+        yield 'several providers' => [$providers, [], 'security.authentication.rememberme.services.simplehash.main', 'foo'];
+        yield 'several providers, persistent tokens' => [$providers, ['token_provider' => 'token_provider'], 'security.authentication.rememberme.services.persistent.main', 'foo'];
+        yield 'user_providers option' => [$providers, ['user_providers' => ['second', 'first']], 'security.authentication.rememberme.services.simplehash.main', "security.user.provider.concrete.second\nsecurity.user.provider.concrete.first"];
+    }
+
+    /**
+     * @group legacy
+     */
+    public function testLegacyRememberMeServiceIsNotGivenARealm()
+    {
+        $container = $this->getRawContainer();
+
+        $container->register('app.remember_me', \stdClass::class)->setArguments([[], '', '', []]);
+        $container->loadFromExtension('security', [
+            'enable_authenticator_manager' => false,
+            'providers' => ['first' => ['id' => 'foo'], 'second' => ['id' => 'bar']],
+            'firewalls' => [
+                'main' => [
+                    'provider' => 'first',
+                    'form_login' => null,
+                    'remember_me' => ['secret' => 'baz', 'service' => 'app.remember_me'],
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $this->assertCount(4, $container->getDefinition('app.remember_me.main')->getArguments());
     }
 
     public function testSecretRememberMeHandler()
@@ -959,6 +1540,30 @@ class TestAuthenticator implements AuthenticatorInterface
 
     public function createToken(Passport $passport, string $firewallName): TokenInterface
     {
+    }
+}
+
+class TestRememberMeHandler extends AbstractRememberMeHandler
+{
+    public function createRememberMeCookie(UserInterface $user): void
+    {
+    }
+
+    protected function processRememberMe(RememberMeDetails $rememberMeDetails, UserInterface $user): void
+    {
+    }
+
+    public function getOptions(): array
+    {
+        return $this->options;
+    }
+}
+
+class TestRememberMeHandlerWithDefaultOptions extends TestRememberMeHandler
+{
+    public function __construct(UserProviderInterface $userProvider, RequestStack $requestStack, array $options = ['lifetime' => 60], ?LoggerInterface $logger = null)
+    {
+        parent::__construct($userProvider, $requestStack, $options, $logger);
     }
 }
 

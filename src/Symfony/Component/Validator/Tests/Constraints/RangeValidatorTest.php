@@ -509,6 +509,30 @@ class RangeValidatorTest extends ConstraintValidatorTestCase
             ->assertRaised();
     }
 
+    /**
+     * @dataProvider provideRangesForNan
+     */
+    public function testNan(Range $constraint)
+    {
+        $this->setObject(new MinMax(\NAN, \NAN));
+
+        $this->validator->validate(\NAN, $constraint);
+
+        $this->buildViolation($constraint->invalidMessage)
+            ->setParameter('{{ value }}', 'NAN')
+            ->setCode(Range::INVALID_CHARACTERS_ERROR)
+            ->assertRaised();
+    }
+
+    public static function provideRangesForNan(): iterable
+    {
+        yield [new Range(['min' => 10, 'max' => 20])];
+        yield [new Range(['min' => 10])];
+        yield [new Range(['max' => 20])];
+        yield [new Range(['minPropertyPath' => 'min', 'max' => 20])];
+        yield [new Range(['min' => 10, 'maxPropertyPath' => 'max'])];
+    }
+
     public function testNonNumericWithParsableDatetimeMinAndMaxNull()
     {
         $constraint = new Range([
@@ -620,6 +644,34 @@ class RangeValidatorTest extends ConstraintValidatorTestCase
             ['The max value "foo" could not be converted to a "DateTime" instance in the "Symfony\Component\Validator\Constraints\Range" constraint.', new \DateTime(), null, 'foo'],
             ['The min value "bar" could not be converted to a "DateTimeImmutable" instance in the "Symfony\Component\Validator\Constraints\Range" constraint.', new \DateTimeImmutable(), 'bar', 'ccc'],
         ];
+    }
+
+    /**
+     * @dataProvider provideInvalidStringDatesAtPropertyPath
+     */
+    public function testInvalidStringDatesAtPropertyPath(Range $constraint, string $message, array $parameters, string $code)
+    {
+        IntlTestHelper::requireIntl($this, '57.1');
+
+        $this->setObject(new MinMax('foo', 'foo'));
+
+        $this->validator->validate(new \DateTimeImmutable('March 15, 2014'), $constraint);
+
+        $this->buildViolation($message)
+            ->setParameters($parameters)
+            ->setCode($code)
+            ->assertRaised();
+    }
+
+    public static function provideInvalidStringDatesAtPropertyPath(): iterable
+    {
+        $value = self::normalizeIcuSpaces("Mar 15, 2014, 12:00\u{202F}AM");
+
+        $constraint = new Range(['minPropertyPath' => 'min']);
+        yield [$constraint, $constraint->minMessage, ['{{ value }}' => $value, '{{ limit }}' => '"foo"', '{{ min_limit_path }}' => 'min'], Range::TOO_LOW_ERROR];
+
+        $constraint = new Range(['maxPropertyPath' => 'max']);
+        yield [$constraint, $constraint->maxMessage, ['{{ value }}' => $value, '{{ limit }}' => '"foo"', '{{ max_limit_path }}' => 'max'], Range::TOO_HIGH_ERROR];
     }
 
     public function testNoViolationOnNullObjectWithPropertyPaths()
@@ -1067,6 +1119,129 @@ class RangeValidatorTest extends ConstraintValidatorTestCase
         $this->setObject($object);
 
         $this->validator->validate(5, new Range(['minPropertyPath' => 'min', 'maxPropertyPath' => 'max']));
+
+        $this->assertNoViolation();
+    }
+
+    /**
+     * @dataProvider provideNanLimits
+     */
+    public function testNanLimitFromPropertyPath(Range $constraint, string $message, array $parameters, string $code)
+    {
+        $this->setObject(new MinMax(\NAN, \NAN));
+
+        $this->validator->validate(15, $constraint);
+
+        $this->buildViolation($message)
+            ->setParameters($parameters)
+            ->setCode($code)
+            ->assertRaised();
+    }
+
+    public static function provideNanLimits(): iterable
+    {
+        $constraint = new Range(['minPropertyPath' => 'min', 'max' => 20]);
+        yield [$constraint, $constraint->notInRangeMessage, ['{{ value }}' => '15', '{{ min }}' => 'NAN', '{{ max }}' => '20', '{{ min_limit_path }}' => 'min'], Range::NOT_IN_RANGE_ERROR];
+
+        $constraint = new Range(['min' => 10, 'maxPropertyPath' => 'max']);
+        yield [$constraint, $constraint->notInRangeMessage, ['{{ value }}' => '15', '{{ min }}' => '10', '{{ max }}' => 'NAN', '{{ max_limit_path }}' => 'max'], Range::NOT_IN_RANGE_ERROR];
+
+        $constraint = new Range(['minPropertyPath' => 'min']);
+        yield [$constraint, $constraint->minMessage, ['{{ value }}' => '15', '{{ limit }}' => 'NAN', '{{ min_limit_path }}' => 'min'], Range::TOO_LOW_ERROR];
+
+        $constraint = new Range(['maxPropertyPath' => 'max']);
+        yield [$constraint, $constraint->maxMessage, ['{{ value }}' => '15', '{{ limit }}' => 'NAN', '{{ max_limit_path }}' => 'max'], Range::TOO_HIGH_ERROR];
+    }
+
+    /**
+     * @dataProvider provideNonNumericLimits
+     */
+    public function testNonNumericLimit(Range $constraint, string $message, array $parameters, string $code)
+    {
+        $this->setObject(new MinMax('abc', 'abc'));
+
+        $this->validator->validate(15, $constraint);
+
+        $this->buildViolation($message)
+            ->setParameters($parameters)
+            ->setCode($code)
+            ->assertRaised();
+    }
+
+    public static function provideNonNumericLimits(): iterable
+    {
+        $constraint = new Range(['min' => 10, 'max' => 'abc']);
+        yield [$constraint, $constraint->notInRangeMessage, ['{{ value }}' => '15', '{{ min }}' => '10', '{{ max }}' => '"abc"'], Range::NOT_IN_RANGE_ERROR];
+
+        $constraint = new Range(['max' => 'abc']);
+        yield [$constraint, $constraint->maxMessage, ['{{ value }}' => '15', '{{ limit }}' => '"abc"'], Range::TOO_HIGH_ERROR];
+
+        $constraint = new Range(['minPropertyPath' => 'min', 'max' => 20]);
+        yield [$constraint, $constraint->notInRangeMessage, ['{{ value }}' => '15', '{{ min }}' => '"abc"', '{{ max }}' => '20', '{{ min_limit_path }}' => 'min'], Range::NOT_IN_RANGE_ERROR];
+
+        $constraint = new Range(['min' => 10, 'maxPropertyPath' => 'max']);
+        yield [$constraint, $constraint->notInRangeMessage, ['{{ value }}' => '15', '{{ min }}' => '10', '{{ max }}' => '"abc"', '{{ max_limit_path }}' => 'max'], Range::NOT_IN_RANGE_ERROR];
+
+        $constraint = new Range(['minPropertyPath' => 'min']);
+        yield [$constraint, $constraint->minMessage, ['{{ value }}' => '15', '{{ limit }}' => '"abc"', '{{ min_limit_path }}' => 'min'], Range::TOO_LOW_ERROR];
+
+        $constraint = new Range(['maxPropertyPath' => 'max']);
+        yield [$constraint, $constraint->maxMessage, ['{{ value }}' => '15', '{{ limit }}' => '"abc"', '{{ max_limit_path }}' => 'max'], Range::TOO_HIGH_ERROR];
+    }
+
+    public function testDateLimitsWithNumericValue()
+    {
+        IntlTestHelper::requireIntl($this, '57.1');
+
+        $this->setObject(new MinMax(new \DateTimeImmutable('March 10, 2014'), new \DateTimeImmutable('March 20, 2014')));
+
+        $constraint = new Range(['minPropertyPath' => 'min', 'maxPropertyPath' => 'max']);
+
+        $this->validator->validate(1, $constraint);
+
+        $this->buildViolation($constraint->notInRangeMessage)
+            ->setParameter('{{ value }}', '1')
+            ->setParameter('{{ min }}', self::normalizeIcuSpaces("Mar 10, 2014, 12:00\u{202F}AM"))
+            ->setParameter('{{ max }}', self::normalizeIcuSpaces("Mar 20, 2014, 12:00\u{202F}AM"))
+            ->setParameter('{{ max_limit_path }}', 'max')
+            ->setParameter('{{ min_limit_path }}', 'min')
+            ->setCode(Range::NOT_IN_RANGE_ERROR)
+            ->assertRaised();
+    }
+
+    public function testNumericLimitsWithDateValue()
+    {
+        IntlTestHelper::requireIntl($this, '57.1');
+
+        $constraint = new Range(['min' => 10, 'max' => 20]);
+
+        $this->validator->validate(new \DateTimeImmutable('March 15, 2014'), $constraint);
+
+        $this->buildViolation($constraint->notInRangeMessage)
+            ->setParameter('{{ value }}', self::normalizeIcuSpaces("Mar 15, 2014, 12:00\u{202F}AM"))
+            ->setParameter('{{ min }}', '10')
+            ->setParameter('{{ max }}', '20')
+            ->setCode(Range::NOT_IN_RANGE_ERROR)
+            ->assertRaised();
+    }
+
+    /**
+     * @requires extension gmp
+     */
+    public function testGmpLimits()
+    {
+        $this->validator->validate(15, new Range(['min' => gmp_init(10), 'max' => gmp_init(20)]));
+
+        $this->assertNoViolation();
+    }
+
+    /**
+     * @requires PHP 8.4
+     * @requires extension bcmath
+     */
+    public function testBcMathNumberLimits()
+    {
+        $this->validator->validate(15, new Range(['min' => new \BcMath\Number('10'), 'max' => new \BcMath\Number('20')]));
 
         $this->assertNoViolation();
     }

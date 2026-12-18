@@ -250,6 +250,18 @@ class RequestTest extends TestCase
         $this->assertEquals('http://localhost/foo:123', $request->getUri());
     }
 
+    public function testCreateWithUppercaseScheme()
+    {
+        $request = Request::create('HTTPS://test.com/foo');
+        $this->assertTrue($request->isSecure());
+        $this->assertSame(443, $request->getPort());
+        $this->assertSame('https://test.com/foo', $request->getUri());
+
+        $request = Request::create('HTTP://test.com/foo', 'GET', [], [], [], ['HTTPS' => 'on']);
+        $this->assertFalse($request->isSecure());
+        $this->assertSame('http://test.com/foo', $request->getUri());
+    }
+
     public function testCreateWithRequestUri()
     {
         $request = Request::create('http://test.com:80/foo');
@@ -367,6 +379,16 @@ class RequestTest extends TestCase
         $message = 'Fallback to empty URI when headers are missing.';
         $this->assertSame($expected, $request->getRequestUri(), $message);
         $this->assertSame($expected, $request->server->get('REQUEST_URI'), 'Normalize the request URI.');
+    }
+
+    public function testCreateWithHtmlEntitiesInQueryString()
+    {
+        $request = Request::create('http://test.com/foo?a=1&amp;b=2&amp;c=%26amp%3B');
+
+        $this->assertSame(['a' => '1', 'b' => '2', 'c' => '&amp;'], $request->query->all());
+        $this->assertSame('a=1&b=2&c=%26amp%3B', $request->server->get('QUERY_STRING'));
+        $this->assertSame('/foo?a=1&b=2&c=%26amp%3B', $request->getRequestUri());
+        $this->assertSame(Request::create('http://test.com/foo?a=1&b=2&c=%26amp%3B')->getUri(), $request->getUri());
     }
 
     public function testCreateCheckPrecedence()
@@ -773,6 +795,10 @@ class RequestTest extends TestCase
             ['../baz/me.png', '/foo/bar/b', '/foo/baz/me.png'],
             ['../../fooz/baz/me.png', '/foo/bar/b', '/fooz/baz/me.png'],
             ['baz/me.png', '/foo/bar/b', 'baz/me.png'],
+            ['./\\\\example.com', '/foo/bar', '/foo/\\\\example.com'],
+            ['./\\/example.com', '/foo/bar', '/foo/\\/example.com'],
+            ['./ //example.com', '/foo/bar', '/foo/ //example.com'],
+            ["./\t//example.com", '/foo/bar', "/foo/\t//example.com"],
         ];
     }
 
@@ -857,6 +883,33 @@ class RequestTest extends TestCase
             ['foo[Z]=B&foo[A]=B', 'foo%5BZ%5D=B&foo%5BA%5D=B', 'keeps order of keys'],
 
             ['utf8=✓', 'utf8=%E2%9C%93', 'encodes UTF-8'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideQueriesWithMorePairsThanMaxInputVars
+     */
+    public function testGetUriDescribesTheParametersPhpReads(string $pair, string $expectedQuery)
+    {
+        $query = 'lang=xx'.str_repeat('&'.$pair, (int) \ini_get('max_input_vars') - 1).'&lang=fr';
+
+        @parse_str($query, $parameters);
+        $request = new Request($parameters, [], [], [], [], ['HTTP_HOST' => 'localhost', 'QUERY_STRING' => $query]);
+
+        $this->assertSame($expectedQuery, http_build_query($parameters));
+        $this->assertSame($expectedQuery, @Request::normalizeQueryString($query));
+        $this->assertSame($expectedQuery, @$request->getQueryString());
+        $this->assertSame('http://localhost/?'.$expectedQuery, @$request->getUri());
+    }
+
+    public static function provideQueriesWithMorePairsThanMaxInputVars()
+    {
+        return [
+            'space' => ['+', 'lang=xx'],
+            'encoded space' => ['%20', 'lang=xx'],
+            'name after a NUL byte' => ['%00x', 'lang=xx'],
+            'spaces with a value' => ['+=x', 'lang=xx'],
+            'parameter' => ['x=1', 'lang=xx&x=1'],
         ];
     }
 
@@ -1050,11 +1103,83 @@ class RequestTest extends TestCase
         return [
             [['127.0.0.1'],                              '127.0.0.1', 'for="_gazonk"',                                      null],
             [['127.0.0.1'],                              '127.0.0.1', 'for="_gazonk"',                                      ['127.0.0.1']],
+            [['127.0.0.1'],                              '127.0.0.1', 'for=10.1.2.3, for=unknown',                          ['127.0.0.1']],
+            [['127.0.0.1'],                              '127.0.0.1', 'for=10.1.2.3, for="_hidden"',                        ['127.0.0.1']],
             [['88.88.88.88'],                            '127.0.0.1', 'for="88.88.88.88:80"',                               ['127.0.0.1']],
             [['192.0.2.60'],                             '::1',       'for=192.0.2.60;proto=http;by=203.0.113.43',          ['::1']],
             [['2620:0:1cfe:face:b00c::3', '192.0.2.43'], '::1',       'for=192.0.2.43, for="[2620:0:1cfe:face:b00c::3]"',   ['::1']],
-            [['2001:db8:cafe::17'],                      '::1',       'for="[2001:db8:cafe::17]:4711',                      ['::1']],
+            [['2001:db8:cafe::17'],                      '::1',       'for="[2001:db8:cafe::17]:4711"',                     ['::1']],
+            [['::ffff:8.8.8.8', '192.0.2.43'],           '::1',       'for=192.0.2.43, for="[::ffff:8.8.8.8]"',             ['::1']],
+            [['::ffff:8.8.8.8', '192.0.2.43'],           '::1',       'for=192.0.2.43, for="[::ffff:8.8.8.8]:4711"',        ['::1']],
+            [['::ffff:8.8.8.8'],                         '::1',       'for="[::ffff:8.8.8.8]"',                             ['::1']],
+            [['::ffff:8.8.8.8'],                         '::1',       'for="[::ffff:8.8.8.8]:4711"',                        ['::1']],
         ];
+    }
+
+    /**
+     * @dataProvider provideForwardedHeadersWithAnUnterminatedQuotedString
+     */
+    public function testGetClientIpsRejectsForwardedHeadersWithAnUnterminatedQuotedString(string $httpForwarded)
+    {
+        $request = $this->getRequestInstanceForClientIpsForwardedTests('10.0.0.1', $httpForwarded, ['10.0.0.1']);
+
+        try {
+            $request->getClientIps();
+            $this->fail('A header that cannot be parsed must be rejected.');
+        } catch (ConflictingHeadersException $e) {
+            $this->assertSame('The request has a trusted "FORWARDED" header that cannot be parsed.', $e->getMessage());
+        }
+
+        $this->assertSame(['0.0.0.0', '10.0.0.1'], $request->getClientIps());
+        $this->assertSame('0.0.0.0', $request->getClientIp());
+    }
+
+    /**
+     * @dataProvider provideGettersOfForwardedValues
+     */
+    public function testForwardedHeadersWithAnUnterminatedQuotedStringAreRejectedForAllValues(string $getter, $fallback)
+    {
+        $request = $this->getRequestInstanceForClientIpsForwardedTests('10.0.0.1', 'for=1.2.3.4;host=foo.example;proto=https;by=", for=5.6.7.8', ['10.0.0.1']);
+        $request->headers->set('Host', 'example.com');
+
+        try {
+            $request->$getter();
+            $this->fail('A header that cannot be parsed must be rejected.');
+        } catch (ConflictingHeadersException $e) {
+            $this->assertSame('The request has a trusted "FORWARDED" header that cannot be parsed.', $e->getMessage());
+        }
+
+        $this->assertSame($fallback, $request->$getter());
+    }
+
+    public static function provideGettersOfForwardedValues(): iterable
+    {
+        yield ['getHost', 'example.com'];
+        yield ['isSecure', false];
+        yield ['getPort', 80];
+    }
+
+    public static function provideForwardedHeadersWithAnUnterminatedQuotedString(): iterable
+    {
+        yield ['for=6.6.6.6, for=", for=1.2.3.4'];
+        yield ['for=6.6.6.6, for="x, for="[2001:db8::1]"'];
+        yield ['for=6.6.6.6, for="x\", for=1.2.3.4'];
+        yield ['for=6.6.6.6;by="x, for=1.2.3.4'];
+        yield ['for=", for=1.2.3.4'];
+    }
+
+    public function testGetClientIpsKeepsForwardedHeadersWithClosedQuotedStrings()
+    {
+        $request = $this->getRequestInstanceForClientIpsForwardedTests('10.0.0.1', 'for="6.6.6.6, \"x", for="[2001:db8::1]"', ['10.0.0.1']);
+
+        $this->assertSame(['2001:db8::1'], $request->getClientIps());
+    }
+
+    public function testGetClientIpsKeepsTheLastHopAfterALongQuotedString()
+    {
+        $request = $this->getRequestInstanceForClientIpsForwardedTests('10.0.0.1', 'for=6.6.6.6, for="_'.str_repeat('a', 10000).'", for=1.2.3.4', ['10.0.0.1']);
+
+        $this->assertSame('1.2.3.4', $request->getClientIp());
     }
 
     public static function getClientIpsProvider()
@@ -1079,6 +1204,10 @@ class RequestTest extends TestCase
             [['88.88.88.88'],              '127.0.0.1',                '88.88.88.88',               ['127.0.0.1', '88.88.88.88']],
             // forwarded for with remote IPv4 range trusted
             [['88.88.88.88'],              '123.45.67.89',             '88.88.88.88',               ['123.45.67.0/24']],
+            // forwarded for with remote IPv4-mapped addr in a trusted IPv4 range
+            [['88.88.88.88'],              '::ffff:123.45.67.89',      '88.88.88.88',               ['123.45.67.0/24']],
+            // forwarded for with remote IPv4-mapped addr out of the trusted IPv4 range
+            [['::ffff:123.45.68.89'],      '::ffff:123.45.68.89',      '88.88.88.88',               ['123.45.67.0/24']],
 
             // forwarded for with remote IPv6 addr not trusted
             [['1620:0:1cfe:face:b00c::3'], '1620:0:1cfe:face:b00c::3', '2620:0:1cfe:face:b00c::3',  null],
@@ -1105,10 +1234,28 @@ class RequestTest extends TestCase
 
             // client IP with port
             [['88.88.88.88'], '127.0.0.1', '88.88.88.88:12345, 127.0.0.1', ['127.0.0.1']],
+            // client IPv6 with brackets and port
+            [['2001:db8::1'], '127.0.0.1', '[2001:db8::1]:8080', ['127.0.0.1']],
+
+            // IPv4-mapped IPv6 addresses, with or without brackets and port
+            [['::ffff:8.8.8.8', '88.88.88.88'], '127.0.0.1', '88.88.88.88, [::ffff:8.8.8.8]', ['127.0.0.1']],
+            [['::ffff:8.8.8.8', '88.88.88.88'], '127.0.0.1', '88.88.88.88, [::ffff:8.8.8.8]:4711', ['127.0.0.1']],
+            [['0:0:0:0:0:ffff:8.8.8.8', '88.88.88.88'], '127.0.0.1', '88.88.88.88, 0:0:0:0:0:ffff:8.8.8.8', ['127.0.0.1']],
+            [['::ffff:8.8.8.8'], '127.0.0.1', '[::ffff:8.8.8.8]', ['127.0.0.1']],
+            [['::ffff:8.8.8.8'], '127.0.0.1', '[::ffff:8.8.8.8]:4711', ['127.0.0.1']],
+            [['0:0:0:0:0:ffff:8.8.8.8'], '127.0.0.1', '0:0:0:0:0:ffff:8.8.8.8', ['127.0.0.1']],
 
             // invalid forwarded IP is ignored
             [['88.88.88.88'], '127.0.0.1', 'unknown,88.88.88.88', ['127.0.0.1']],
             [['88.88.88.88'], '127.0.0.1', '}__test|O:21:&quot;JDatabaseDriverMysqli&quot;:3:{s:2,88.88.88.88', ['127.0.0.1']],
+
+            // a hop that isn't an IP hides the client, so the values on its left are ignored
+            [['127.0.0.1'], '127.0.0.1', '10.1.2.3, unknown', ['127.0.0.1']],
+            [['127.0.0.1'], '127.0.0.1', '10.1.2.3, _hidden', ['127.0.0.1']],
+            [['127.0.0.1'], '127.0.0.1', '10.1.2.3, unix:', ['127.0.0.1']],
+            [['127.0.0.1'], '127.0.0.1', '123.45.67.89, unknown', ['127.0.0.1', '123.45.67.89']],
+            [['123.45.67.89'], '127.0.0.1', '10.1.2.3, unknown, 123.45.67.89', ['127.0.0.1', '123.45.67.89']],
+            [['88.88.88.88', '10.1.2.3'], '127.0.0.1', '10.1.2.3, unknown, 88.88.88.88', ['127.0.0.1']],
         ];
     }
 
@@ -1162,6 +1309,8 @@ class RequestTest extends TestCase
             ['for=192.0.2.60',                  '192.0.2.60,87.65.43.21'],
             ['for="::face", for=192.0.2.60',    '192.0.2.60,192.0.2.43'],
             ['for=87.65.43.21, for=192.0.2.60', '192.0.2.60,87.65.43.21'],
+            ['for=", for=192.0.2.60',          '87.65.43.21'],
+            ['by=", for=192.0.2.60',           '87.65.43.21'],
         ];
     }
 
@@ -1198,6 +1347,30 @@ class RequestTest extends TestCase
             ['for=192.0.2.60;proto=http;by=203.0.113.43', '192.0.2.60',             ['192.0.2.60']],
             ['for="[2001:db8:cafe::17]:4711"',            '2001:db8:cafe::17',      ['2001:db8:cafe::17']],
         ];
+    }
+
+    /**
+     * @dataProvider getClientIpsWithSeveralHeaderLinesProvider
+     */
+    public function testGetClientIpsWithSeveralHeaderLines(string $name, int $trustedHeaderSet, array $lines)
+    {
+        Request::setTrustedProxies(['10.0.0.2'], $trustedHeaderSet);
+
+        $request = Request::create('/', 'GET', [], [], [], ['REMOTE_ADDR' => '10.0.0.2']);
+        $request->headers->set($name, $lines);
+
+        $this->assertSame(['203.0.113.9', '192.168.1.10'], $request->getClientIps());
+
+        $lines[1] = str_replace('203.0.113.9', '203.0.113.10', $lines[1]);
+        $request->headers->set($name, $lines);
+
+        $this->assertSame(['203.0.113.10', '192.168.1.10'], $request->getClientIps());
+    }
+
+    public static function getClientIpsWithSeveralHeaderLinesProvider(): iterable
+    {
+        yield ['X-Forwarded-For', Request::HEADER_X_FORWARDED_FOR, ['192.168.1.10', '203.0.113.9']];
+        yield ['Forwarded', Request::HEADER_FORWARDED, ['for=192.168.1.10', 'for=203.0.113.9']];
     }
 
     public function testGetContentWorksTwiceInDefaultMode()
@@ -1763,6 +1936,37 @@ class RequestTest extends TestCase
         $this->assertSame($expectedPathInfo, $request->getPathInfo(), 'pathInfo');
     }
 
+    public function testGetBaseUrlDoesNotStartWithTwoSlashes()
+    {
+        foreach (['//evil.example/public/index.php/admin', '/\\evil.example/public/index.php/admin', "/\t/evil.example/public/index.php/admin", "/\r\n\\evil.example/public/index.php/admin"] as $requestUri) {
+            $request = new Request([], [], [], [], [], [
+                'REQUEST_URI' => $requestUri,
+                'SCRIPT_FILENAME' => '/var/www/public/index.php',
+                'SCRIPT_NAME' => '/public/index.php',
+                'PHP_SELF' => '/public/index.php',
+            ]);
+
+            $this->assertSame('', $request->getBaseUrl());
+            $this->assertSame('', $request->getBasePath());
+            $this->assertSame($requestUri, $request->getPathInfo());
+        }
+    }
+
+    public function testGetBaseUrlDoesNotStartWithTwoSlashesWhenTheScriptNameIsTheRequestPath()
+    {
+        foreach (['//evil.example/index.php', '/\\evil.example/index.php', "/\t/evil.example/index.php", "/\n\\evil.example/index.php"] as $requestUri) {
+            $request = new Request([], [], [], [], [], [
+                'REQUEST_URI' => $requestUri,
+                'SCRIPT_FILENAME' => '/var/www/public/index.php',
+                'SCRIPT_NAME' => $requestUri,
+                'PHP_SELF' => $requestUri,
+            ]);
+
+            $this->assertSame('', $request->getBaseUrl());
+            $this->assertSame('', $request->getBasePath());
+        }
+    }
+
     public static function getBaseUrlData()
     {
         return [
@@ -1883,8 +2087,78 @@ class RequestTest extends TestCase
                     'SCRIPT_NAME' => '/api/index.php',
                     'PHP_SELF' => '/api/index.php',
                 ],
+                '/api',
+                '/index.phpfoo',
+            ],
+            [
+                '/index.phpfoo',
+                [
+                    'SCRIPT_FILENAME' => '/var/www/index.php',
+                    'SCRIPT_NAME' => '/index.php',
+                    'PHP_SELF' => '/index.php',
+                ],
+                '',
+                '/index.phpfoo',
+            ],
+            [
+                '/api/index.php?foo=bar',
+                [
+                    'SCRIPT_FILENAME' => '/var/www/api/index.php',
+                    'SCRIPT_NAME' => '/api/index.php',
+                    'PHP_SELF' => '/api/index.php',
+                ],
                 '/api/index.php',
+                '/',
+            ],
+            [
+                '/sub/api/index.phpfoo',
+                [
+                    'SCRIPT_FILENAME' => '/var/www/api/index.php',
+                    'SCRIPT_NAME' => '/api/index.php',
+                    'PHP_SELF' => '/api/index.php',
+                ],
+                '',
+                '/sub/api/index.phpfoo',
+            ],
+            [
+                '/api%2Ffoo',
+                [
+                    'SCRIPT_FILENAME' => '/var/www/api/index.php',
+                    'SCRIPT_NAME' => '/api/index.php',
+                    'PHP_SELF' => '/api/index.php',
+                ],
+                '/api%2F',
                 '/foo',
+            ],
+            [
+                '/x/index.php/foo',
+                [
+                    'SCRIPT_FILENAME' => '/var/www/api/index.php',
+                    'SCRIPT_NAME' => '/api/index.php',
+                    'PHP_SELF' => '/api/index.php',
+                ],
+                '',
+                '/x/index.php/foo',
+            ],
+            [
+                '/sub/index.php?next=/api/index.php',
+                [
+                    'SCRIPT_FILENAME' => '/var/www/api/index.php',
+                    'SCRIPT_NAME' => '/api/index.php',
+                    'PHP_SELF' => '/api/index.php',
+                ],
+                '',
+                '/sub/index.php',
+            ],
+            [
+                '/sub/api/index.php?foo=bar',
+                [
+                    'SCRIPT_FILENAME' => '/var/www/api/index.php',
+                    'SCRIPT_NAME' => '/api/index.php',
+                    'PHP_SELF' => '/api/index.php',
+                ],
+                '/sub/api/index.php',
+                '/',
             ],
         ];
     }
@@ -2212,6 +2486,108 @@ class RequestTest extends TestCase
         $this->assertSame('localhost', $request->getHost());
     }
 
+    public function testSetTrustedHostsKeepsPatternsIndependent()
+    {
+        Request::setTrustedHosts(['^(a)\.example\.com$', '^(b)\.\1\.example\.com$']);
+
+        $request = Request::create('/');
+        $request->headers->set('host', 'b.b.example.com');
+        $this->assertSame('b.b.example.com', $request->getHost());
+    }
+
+    public function testTrustedHostsAreNotAccumulated()
+    {
+        Request::setTrustedHosts(['^[a-z]+\.example\.com$']);
+
+        $request = Request::create('/');
+        $request->headers->set('host', 'a.example.com');
+        $this->assertSame('a.example.com', $request->getHost());
+        $request->headers->set('host', 'b.example.com');
+        $this->assertSame('b.example.com', $request->getHost());
+
+        $trustedHosts = new \ReflectionProperty(Request::class, 'trustedHosts');
+        $trustedHosts->setAccessible(true);
+        $this->assertSame([], $trustedHosts->getValue());
+    }
+
+    public function testTrustedHostsAreNotMatchedLoosely()
+    {
+        Request::setTrustedHosts(['^123$']);
+
+        $request = Request::create('/');
+        $request->headers->set('host', '123');
+        $this->assertSame('123', $request->getHost());
+
+        $request = Request::create('/');
+        $request->headers->set('host', '0123');
+
+        $this->expectException(SuspiciousOperationException::class);
+        $this->expectExceptionMessage('Untrusted Host "0123".');
+
+        $request->getHost();
+    }
+
+    public function testTrustedHostsWithManyPatterns()
+    {
+        $hostPatterns = [];
+        for ($i = 0; $i < 5000; ++$i) {
+            $hostPatterns[] = '^customer-'.$i.'\.[a-z]+\.example\.com$';
+        }
+        Request::setTrustedHosts($hostPatterns);
+
+        $request = Request::create('/');
+        $request->headers->set('host', 'customer-0.eu.example.com');
+        $this->assertSame('customer-0.eu.example.com', $request->getHost());
+        $request->headers->set('host', 'customer-4999.eu.example.com');
+        $this->assertSame('customer-4999.eu.example.com', $request->getHost());
+
+        $request = Request::create('/');
+        $request->headers->set('host', 'evil.com');
+
+        $this->expectException(SuspiciousOperationException::class);
+        $this->expectExceptionMessage('Untrusted Host "evil.com".');
+
+        $request->getHost();
+    }
+
+    public function testTrustedHostsWithManyConstantPatterns()
+    {
+        $hostPatterns = [];
+        for ($i = 0; $i < 5000; ++$i) {
+            $hostPatterns[] = '^customer-'.$i.'\.example\.com$';
+        }
+        Request::setTrustedHosts($hostPatterns);
+
+        $trustedHostsRegexps = new \ReflectionProperty(Request::class, 'trustedHostsRegexps');
+        $trustedHostsRegexps->setAccessible(true);
+        $this->assertSame([], $trustedHostsRegexps->getValue());
+
+        $request = Request::create('/');
+        $request->headers->set('host', 'customer-0.example.com');
+        $this->assertSame('customer-0.example.com', $request->getHost());
+        $request->headers->set('host', 'CUSTOMER-4999.EXAMPLE.COM');
+        $this->assertSame('customer-4999.example.com', $request->getHost());
+
+        $request = Request::create('/');
+        $request->headers->set('host', 'evil.com');
+
+        $this->expectException(SuspiciousOperationException::class);
+        $this->expectExceptionMessage('Untrusted Host "evil.com".');
+
+        $request->getHost();
+    }
+
+    public function testTrustedHostsWithMetaCharactersAreMatchedAsRegexps()
+    {
+        Request::setTrustedHosts(['^a.example\.com$', '^customer-\d+\.example\.org$']);
+
+        $request = Request::create('/');
+        $request->headers->set('host', 'axexample.com');
+        $this->assertSame('axexample.com', $request->getHost());
+        $request->headers->set('host', 'customer-42.example.org');
+        $this->assertSame('customer-42.example.org', $request->getHost());
+    }
+
     public function testFactory()
     {
         Request::setFactory(function (array $query = [], array $request = [], array $attributes = [], array $cookies = [], array $files = [], array $server = [], $content = null) {
@@ -2223,11 +2599,9 @@ class RequestTest extends TestCase
         Request::setFactory(null);
     }
 
-    /**
-     * @dataProvider getLongHostNames
-     */
-    public function testVeryLongHosts($host)
+    public function testVeryLongHosts()
     {
+        $host = 'a'.str_repeat('.a', 40000);
         $start = microtime(true);
 
         $request = Request::create('/');
@@ -2267,14 +2641,6 @@ class RequestTest extends TestCase
             ['[::1]', true],
             ['[::1]:80', true, '[::1]', 80],
             [str_repeat('.', 101), false],
-        ];
-    }
-
-    public static function getLongHostNames()
-    {
-        return [
-            ['a'.str_repeat('.a', 40000)],
-            [str_repeat(':', 101)],
         ];
     }
 
@@ -2513,6 +2879,51 @@ class RequestTest extends TestCase
         $this->assertSame('', $request->getBaseUrl());
     }
 
+    /**
+     * @dataProvider provideTrustedPrefixesThatAreNotPaths
+     */
+    public function testTrustedPrefixThatIsNotAPathIsIgnored(string $prefix)
+    {
+        Request::setTrustedProxies(['1.1.1.1'], Request::HEADER_X_FORWARDED_PREFIX);
+
+        $request = Request::create('http://example.com/method');
+        $request->server->set('REMOTE_ADDR', '1.1.1.1');
+        $request->headers->set('X-Forwarded-Prefix', $prefix);
+
+        $this->assertSame('', $request->getBaseUrl());
+        $this->assertSame('', $request->getBasePath());
+        $this->assertSame('/method', $request->getPathInfo());
+        $this->assertSame('http://example.com/method', $request->getUri());
+        $this->assertSame('http://example.com/other', $request->getUriForPath('/other'));
+    }
+
+    public static function provideTrustedPrefixesThatAreNotPaths(): iterable
+    {
+        yield ['prefix'];
+        yield ['.example.net'];
+        yield ['@example.net'];
+        yield [':8080'];
+        yield ['https://example.net'];
+        yield ['//example.net'];
+        yield ['\\example.net'];
+        yield ['/\\example.net'];
+        yield ["/\t/example.net"];
+        yield ['/prefix?a=b'];
+        yield ['/prefix#a'];
+    }
+
+    public function testTrustedPrefixThatIsAPath()
+    {
+        Request::setTrustedProxies(['1.1.1.1'], Request::HEADER_X_FORWARDED_PREFIX);
+
+        $request = Request::create('http://example.com/method');
+        $request->server->set('REMOTE_ADDR', '1.1.1.1');
+        $request->headers->set('X-Forwarded-Prefix', '/my%20prefix/@v1:2/');
+
+        $this->assertSame('/my%20prefix/@v1:2', $request->getBaseUrl());
+        $this->assertSame('http://example.com/my%20prefix/@v1:2/method', $request->getUri());
+    }
+
     public function testTrustedPort()
     {
         Request::setTrustedProxies(['1.1.1.1'], -1);
@@ -2645,6 +3056,78 @@ class RequestTest extends TestCase
         foreach ((new \ReflectionClass(Request::class))->getConstants() as $constant => $value) {
             $this->assertNotSame(0b10000000, $value, sprintf('The constant "%s" should not use the reserved value "0b10000000".', $constant));
         }
+    }
+
+    /**
+     * @dataProvider provideMalformedUrls
+     */
+    public function testMalformedUrls(string $url, string $expectedException)
+    {
+        $this->expectException(BadRequestException::class);
+        $this->expectExceptionMessage($expectedException);
+
+        Request::create($url);
+    }
+
+    public static function provideMalformedUrls(): array
+    {
+        return [
+            ['http://normal.com[@vulndetector.com/', 'Invalid URI: Userinfo is malformed.'],
+            ['http://[normal.com@vulndetector.com/', 'Invalid URI: Userinfo is malformed.'],
+            ['http://normal.com@[vulndetector.com/', 'Invalid URI: Host is malformed.'],
+            ['http://[[normal.com@][vulndetector.com/', 'Invalid URI: Userinfo is malformed.'],
+            ['http://[vulndetector.com]', 'Invalid URI: Host is malformed.'],
+            ['http://[0:0::vulndetector.com]:80', 'Invalid URI: Host is malformed.'],
+            ['http://[2001:db8::vulndetector.com]', 'Invalid URI: Host is malformed.'],
+            ['http://[malicious.com]', 'Invalid URI: Host is malformed.'],
+            ['http://[evil.org]', 'Invalid URI: Host is malformed.'],
+            ['http://[internal.server]', 'Invalid URI: Host is malformed.'],
+            ['http://[192.168.1.1]', 'Invalid URI: Host is malformed.'],
+            ['http://192.abc.1.1', 'Invalid URI: Host is malformed.'],
+            ['http://[localhost]', 'Invalid URI: Host is malformed.'],
+            ["\x80https://example.com", 'Invalid URI: Scheme is malformed.'],
+            ['>https://example.com', 'Invalid URI: Scheme is malformed.'],
+            ["http\x0b://example.com", 'Invalid URI: Scheme is malformed.'],
+            ["https\x80://example.com", 'Invalid URI: Scheme is malformed.'],
+            ['http>://example.com', 'Invalid URI: Scheme is malformed.'],
+            ['0http://example.com', 'Invalid URI: Scheme is malformed.'],
+            [':path', 'Invalid URI: Path is malformed.'],
+            ['http:example.com/path', 'Invalid URI: Host is missing.'],
+            ['http:/example.com/path', 'Invalid URI: Host is missing.'],
+            ['HTTPS:/example.com/path', 'Invalid URI: Host is missing.'],
+            ['http:@example.com/path', 'Invalid URI: Host is missing.'],
+            ['Https:example.com/path', 'Invalid URI: Host is missing.'],
+            ['http:', 'Invalid URI: Host is missing.'],
+            ['http:?foo=bar', 'Invalid URI: Host is missing.'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideLegitimateUrls
+     */
+    public function testLegitimateUrls(string $url)
+    {
+        $request = Request::create($url);
+
+        $this->assertInstanceOf(Request::class, $request);
+    }
+
+    public static function provideLegitimateUrls(): array
+    {
+        return [
+            ['http://example.com'],
+            ['https://example.com'],
+            ['http://example.com:8080'],
+            ['https://example.com:8443'],
+            ['http://user:pass@example.com'],
+            ['http://user:pass@example.com:8080'],
+            ['http://user:pass@example.com/path'],
+            ['http://[2001:db8::1]'],
+            ['http://[2001:db8::1]:8080'],
+            ['http://[2001:db8::1]/path'],
+            ['http://[::1]'],
+            ['http://example.com/path'],
+        ];
     }
 }
 

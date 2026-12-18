@@ -118,7 +118,7 @@ class RouteCompilerTest extends TestCase
             [
                 'Route with only optional variables',
                 ['/{foo}/{bar}', ['foo' => 'foo', 'bar' => 'bar']],
-                '', '{^/(?P<foo>[^/]++)?(?:/(?P<bar>[^/]++))?$}sD', ['foo', 'bar'], [
+                '', '{^/(?:(?P<foo>[^/]++)(?:/(?P<bar>[^/]++))?)?$}sD', ['foo', 'bar'], [
                     ['variable', '/', '[^/]++', 'bar'],
                     ['variable', '/', '[^/]++', 'foo'],
                 ],
@@ -242,6 +242,26 @@ class RouteCompilerTest extends TestCase
         ];
     }
 
+    /**
+     * @dataProvider provideLocalePlaceholders
+     */
+    public function testLocaleOfLocalizedRouteIsInlined(string $path)
+    {
+        $route = new Route($path, ['_locale' => 'en', '_canonical_route' => 'admin'], ['_locale' => 'en']);
+        $compiled = $route->compile();
+
+        $this->assertSame('{^/en/admin$}sD', $compiled->getRegex());
+        $this->assertSame([], $compiled->getVariables());
+        $this->assertSame('/en/admin', $route->getPath());
+    }
+
+    public function provideLocalePlaceholders()
+    {
+        yield ['/{_locale}/admin'];
+        yield ['/{!_locale}/admin'];
+        yield ['/{!_locale<en|fr>}/admin'];
+    }
+
     public function testRouteWithSameVariableTwice()
     {
         $this->expectException(\LogicException::class);
@@ -272,6 +292,84 @@ class RouteCompilerTest extends TestCase
         $route = new Route('/{_fragment}');
 
         $route->compile();
+    }
+
+    /**
+     * @dataProvider provideControllerAndFirewallAsParameter
+     */
+    public function testRouteWithControllerOrFirewallAsParameter(string $path, string $host, string $message)
+    {
+        $route = new Route($path, ['_controller' => 'App\Controller\PageController::show'], [], [], $host);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+
+        $route->compile();
+    }
+
+    public static function provideControllerAndFirewallAsParameter(): iterable
+    {
+        yield ['/page/{_controller}', '', 'Route pattern "/page/{_controller}" cannot contain "_controller" as a path parameter.'];
+        yield ['/page.{a<.*>}{_controller<passthru>}', '', 'cannot contain "_controller" as a path parameter'];
+        yield ['/page/{_firewall_context}', '', 'Route pattern "/page/{_firewall_context}" cannot contain "_firewall_context" as a path parameter.'];
+        yield ['/page', '{_controller}.example.com', 'Route host "{_controller}.example.com" cannot contain "_controller" as a host parameter.'];
+        yield ['/page', '{_firewall_context}.example.com', 'Route host "{_firewall_context}.example.com" cannot contain "_firewall_context" as a host parameter.'];
+    }
+
+    /**
+     * @dataProvider getRedirectionsWithTargetAsParameter
+     */
+    public function testRouteWithTargetOfItsRedirectionAsParameter(string $path, string $host, array $defaults, string $message)
+    {
+        $route = new Route($path, $defaults, ['path' => '.+'], [], $host);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+
+        $route->compile();
+    }
+
+    public function getRedirectionsWithTargetAsParameter()
+    {
+        foreach (['Symfony\Bundle\FrameworkBundle\Controller\RedirectController', 'Symfony\Component\Routing\Controller\RedirectController'] as $class) {
+            $toUrl = ['_controller' => $class.'::urlRedirectAction', 'path' => '/home'];
+            $toRoute = ['_controller' => $class.'::redirectAction', 'route' => 'home'];
+
+            yield ['/go/{path}', '', $toUrl, 'Route pattern "/go/{path}" cannot contain "path" as a path parameter: it would override the target of the redirection.'];
+            yield ['/go/{path<.+>}', '', $toUrl, 'cannot contain "path" as a path parameter'];
+            yield ['/go/{!path}', '', $toUrl, 'cannot contain "path" as a path parameter'];
+            yield ['/go', '{path}.example.com', $toUrl, 'Route host "{path}.example.com" cannot contain "path" as a host parameter: it would override the target of the redirection.'];
+            yield ['/doc/{route}', '', $toRoute, 'cannot contain "route" as a path parameter'];
+            yield ['/doc', '{route}.example.com', $toRoute, 'cannot contain "route" as a host parameter'];
+            yield ['/go/{path}', '', ['_controller' => $class, 'path' => '/home'], 'cannot contain "path" as a path parameter'];
+            yield ['/doc/{route}', '', ['_controller' => $class, 'route' => 'home'], 'cannot contain "route" as a path parameter'];
+            yield ['/go/{path}', '', ['_controller' => $class.'::__invoke', 'path' => '/home'], 'cannot contain "path" as a path parameter'];
+            yield ['/go/{path}', '', ['_controller' => '\\'.$class.'::urlRedirectAction', 'path' => '/home'], 'cannot contain "path" as a path parameter'];
+            yield ['/go/{path}', '', ['_controller' => [$class, 'urlRedirectAction'], 'path' => '/home'], 'cannot contain "path" as a path parameter'];
+        }
+    }
+
+    public function testRouteWithParameterNextToTargetOfItsRedirection()
+    {
+        $urlRedirect = 'Symfony\Bundle\FrameworkBundle\Controller\RedirectController::urlRedirectAction';
+
+        // a parameter that is not the one holding the target
+        $route = new Route('/doc/{version}', ['_controller' => $urlRedirect, 'path' => '/doc/current']);
+        $this->assertSame(['version'], $route->compile()->getVariables());
+
+        // the default holding the target is absent or null, so the route is written for the URL to give it
+        $route = new Route('/go/{path}', ['_controller' => $urlRedirect]);
+        $this->assertSame(['path'], $route->compile()->getVariables());
+        $route = new Route('/go/{path?}', ['_controller' => $urlRedirect]);
+        $this->assertSame(['path'], $route->compile()->getVariables());
+
+        // another controller reads its "path" argument the way it wants
+        $route = new Route('/go/{path}', ['_controller' => 'App\Controller\GoController::go', 'path' => '/home']);
+        $this->assertSame(['path'], $route->compile()->getVariables());
+
+        // the target of a redirection to a route is held by "route", not by "path"
+        $route = new Route('/doc/{path}', ['_controller' => 'Symfony\Bundle\FrameworkBundle\Controller\RedirectController::redirectAction', 'route' => 'doc_page'], ['path' => '.+']);
+        $this->assertSame(['path'], $route->compile()->getVariables());
     }
 
     /**
@@ -389,6 +487,9 @@ class RouteCompilerTest extends TestCase
         yield ['{^/(?P<foo>(?(b)b))$}sD', '(?(b)b)'];
         yield ['{^/(?P<foo>(*F))$}sD', '(*F)'];
         yield ['{^/(?P<foo>(?:(?:foo)))$}sD', '((foo))'];
+        yield ['{^/(?P<foo>a(?:b)(?:c)(?:d))$}sD', "a(?P<x>b)(?<y>c)(?'z'd)"];
+        yield ['{^/(?P<foo>(?:(?:b)))$}sD', '(?<x>(b))'];
+        yield ['{^/(?P<foo>(?<=a)b(?<!c))$}sD', '(?<=a)b(?<!c)'];
     }
 }
 

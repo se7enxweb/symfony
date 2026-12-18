@@ -103,6 +103,39 @@ class BinaryFileResponseTest extends ResponseTestCase
     }
 
     /**
+     * @dataProvider provideFilenamesAndFallbacks
+     */
+    public function testSetContentDispositionGeneratesOneFallbackCharacterPerCharacter(string $filename, string $expectedFallback)
+    {
+        $response = new BinaryFileResponse(__FILE__);
+        $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, $filename);
+
+        $this->assertSame('attachment; filename='.$expectedFallback.'; filename*=utf-8\'\''.rawurlencode($filename), $response->headers->get('Content-Disposition'));
+    }
+
+    public static function provideFilenamesAndFallbacks(): iterable
+    {
+        yield 'percent sign' => ['100%.txt', '100_.txt'];
+        yield 'control characters' => ["a\0b\tc\x7Fd.txt", 'a_b_c_d.txt'];
+        yield '2, 3 and 4-byte characters' => ['é€😀.txt', '___.txt'];
+        yield 'combining character' => ["e\u{301}.txt", 'e_.txt'];
+        yield 'invalid UTF-8' => ["\xE2\x82é%.txt", '_____.txt'];
+    }
+
+    public function testSetContentDispositionGeneratesFallbackOfLongFilenameInLinearTime()
+    {
+        $response = new BinaryFileResponse(__FILE__);
+        $filename = 'é'.str_repeat('a', 128 * 1024);
+
+        $start = microtime(true);
+        $response->setContentDisposition(ResponseHeaderBag::DISPOSITION_ATTACHMENT, $filename);
+        $duration = microtime(true) - $start;
+
+        $this->assertStringStartsWith('attachment; filename=_aaa', $response->headers->get('Content-Disposition'));
+        $this->assertLessThan(1, $duration);
+    }
+
+    /**
      * @dataProvider provideRanges
      */
     public function testRequests($requestRange, $offset, $length, $responseRange)
@@ -320,6 +353,60 @@ class BinaryFileResponseTest extends ResponseTestCase
     }
 
     /**
+     * @dataProvider provideSupportedXSendfileTypes
+     */
+    public function testSupportedXSendfileTypes(string $type, string $header)
+    {
+        $request = Request::create('/');
+        $request->headers->set('X-Sendfile-Type', $type);
+
+        BinaryFileResponse::trustXSendfileTypeHeader();
+        $response = new BinaryFileResponse(__DIR__.'/../README.md', 200, ['Content-Type' => 'application/octet-stream']);
+        $response->prepare($request);
+
+        $this->expectOutputString('');
+        $response->sendContent();
+
+        $this->assertArrayHasKey($header, $response->headers->allPreserveCase());
+        $this->assertStringContainsString('README.md', $response->headers->get($header));
+    }
+
+    public static function provideSupportedXSendfileTypes()
+    {
+        return [
+            ['X-Sendfile', 'X-Sendfile'],
+            ['x-sendfile', 'X-Sendfile'],
+            ['X-LIGHTTPD-send-file', 'X-LIGHTTPD-send-file'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideUnsupportedXSendfileTypes
+     */
+    public function testUnsupportedXSendfileTypeIsIgnored(string $type)
+    {
+        $request = Request::create('/');
+        $request->headers->set('X-Sendfile-Type', $type);
+
+        BinaryFileResponse::trustXSendfileTypeHeader();
+        $response = new BinaryFileResponse(__DIR__.'/File/Fixtures/test.gif', 200, ['Content-Type' => 'application/octet-stream']);
+        $response->prepare($request);
+
+        $this->assertFalse($response->headers->has($type));
+
+        $this->expectOutputString(file_get_contents(__DIR__.'/File/Fixtures/test.gif'));
+        $response->sendContent();
+    }
+
+    public static function provideUnsupportedXSendfileTypes()
+    {
+        return [
+            ['X-Leak-Path'],
+            ['Location'],
+        ];
+    }
+
+    /**
      * @dataProvider getSampleXAccelMappings
      */
     public function testXAccelMapping($realpath, $mapping, $virtual)
@@ -338,7 +425,15 @@ class BinaryFileResponseTest extends ResponseTestCase
         $property->setValue($response, $file);
 
         $response->prepare($request);
-        $this->assertEquals($virtual, $response->headers->get('X-Accel-Redirect'));
+        $header = $response->headers->get('X-Accel-Redirect');
+
+        if ($virtual) {
+            // Making sure the path doesn't contain characters unsupported by nginx
+            $this->assertMatchesRegularExpression('/^([^?%]|%[0-9A-F]{2})*$/', $header);
+            $header = rawurldecode($header);
+        }
+
+        $this->assertEquals($virtual, $header);
     }
 
     public function testDeleteFileAfterSend()
@@ -385,6 +480,7 @@ class BinaryFileResponseTest extends ResponseTestCase
             ['/home/Foo/bar.txt', '/var/www/=/files/,/home/Foo/=/baz/', '/baz/bar.txt'],
             ['/home/Foo/bar.txt', '"/var/www/"="/files/", "/home/Foo/"="/baz/"', '/baz/bar.txt'],
             ['/tmp/bar.txt', '"/var/www/"="/files/", "/home/Foo/"="/baz/"', null],
+            ['/var/www/var/www/files/foo%.txt', '/var/www/=/files/', '/files/var/www/files/foo%.txt'],
         ];
     }
 

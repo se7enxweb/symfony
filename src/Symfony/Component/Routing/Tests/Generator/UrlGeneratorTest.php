@@ -292,6 +292,34 @@ class UrlGeneratorTest extends TestCase
         $this->assertSame('/app.php/amusant', $urlGenerator->generate('fun.fr', ['_locale' => 'en']));
     }
 
+    /**
+     * @dataProvider provideLocalesOfLocalizedRoutes
+     */
+    public function testGenerateWithLocalizedRoutesUsesTheLocaleOfTheSelectedRoute(?bool $strictRequirements, string $name, string $locale, string $expectedUrl)
+    {
+        $routes = new RouteCollection();
+        foreach (['en' => '/{_locale}/about', 'fr' => '/{_locale}/a-propos'] as $routeLocale => $path) {
+            $routes->add('about.'.$routeLocale, new Route($path, ['_locale' => $routeLocale, '_canonical_route' => 'about'], ['_locale' => $routeLocale], [], '{_locale}.example.com'));
+        }
+        $routes->add('plain', new Route('/{_locale}/plain', ['_locale' => 'en'], [], [], '{_locale}.example.com'));
+
+        $generator = $this->getGenerator($routes, [], null, 'en');
+        $generator->setStrictRequirements($strictRequirements);
+
+        $this->assertSame($expectedUrl, $generator->generate($name, ['_locale' => $locale], UrlGeneratorInterface::ABSOLUTE_URL));
+    }
+
+    public static function provideLocalesOfLocalizedRoutes(): iterable
+    {
+        foreach (['strict' => true, 'lax' => false, 'unchecked' => null] as $mode => $strictRequirements) {
+            yield 'locale of a route, '.$mode => [$strictRequirements, 'about', 'fr', 'http://fr.example.com/app.php/fr/a-propos'];
+            yield 'locale with a region, '.$mode => [$strictRequirements, 'about', 'fr_FR', 'http://fr.example.com/app.php/fr/a-propos'];
+            yield 'locale left to the default one, '.$mode => [$strictRequirements, 'about', '0', 'http://en.example.com/app.php/en/about'];
+            yield 'name of a localized route, '.$mode => [$strictRequirements, 'about.fr', 'en', 'http://fr.example.com/app.php/fr/a-propos'];
+            yield 'route that is not localized, '.$mode => [$strictRequirements, 'plain', 'fr_FR', 'http://fr_FR.example.com/app.php/fr_FR/plain'];
+        }
+    }
+
     public function testGenerateWithoutRoutes()
     {
         $this->expectException(RouteNotFoundException::class);
@@ -340,6 +368,14 @@ class UrlGeneratorTest extends TestCase
         $this->expectException(InvalidParameterException::class);
         $routes = $this->getRoutes('test', new Route('/testing/{foo}', [], ['foo' => '1|2']));
         $this->getGenerator($routes)->generate('test', ['foo' => '0'], UrlGeneratorInterface::ABSOLUTE_URL);
+    }
+
+    public function testGenerateForRouteWithAlternationRequirementRejectsSubstringMatch()
+    {
+        $routes = $this->getRoutes('test', new Route('/{_locale}/blog', [], ['_locale' => 'en|fr|vi|de']));
+
+        $this->expectException(InvalidParameterException::class);
+        $this->getGenerator($routes)->generate('test', ['_locale' => '/evil.com']);
     }
 
     public function testGenerateForRouteWithInvalidOptionalParameterNonStrict()
@@ -422,6 +458,36 @@ class UrlGeneratorTest extends TestCase
         $this->assertSame('/path-and-not-domain', $this->getGenerator($routes, ['BaseUrl' => ''])->generate('test'));
     }
 
+    /**
+     * @dataProvider provideParametersThatStartThePathWithTwoSlashes
+     */
+    public function testParametersThatStartThePathWithTwoSlashes(?bool $strictRequirements, string $routePath, array $requirements, array $parameters, string $path)
+    {
+        $routes = $this->getRoutes('test', new Route($routePath, [], $requirements));
+        $generator = $this->getGenerator($routes, ['BaseUrl' => '']);
+        $generator->setStrictRequirements($strictRequirements);
+
+        $this->assertSame('/%2F'.substr($path, 2), $generator->generate('test', $parameters));
+        $this->assertSame('http://localhost'.$path, $generator->generate('test', $parameters, UrlGeneratorInterface::ABSOLUTE_URL));
+
+        $generator->getContext()->setHost('');
+        $this->assertSame('/%2F'.substr($path, 2), $generator->generate('test', $parameters, UrlGeneratorInterface::ABSOLUTE_URL));
+
+        $generator->getContext()->setBaseUrl('/app.php');
+        $this->assertSame('/app.php'.$path, $generator->generate('test', $parameters));
+    }
+
+    public static function provideParametersThatStartThePathWithTwoSlashes()
+    {
+        yield [null, '/{_locale}/blog/rss.xml', ['_locale' => 'en|fr|vi|zh_CN'], ['_locale' => '/evil.com'], '//evil.com/blog/rss.xml'];
+
+        foreach ([true, false, null] as $strictRequirements) {
+            yield [$strictRequirements, '/{slug}', ['slug' => '.+'], ['slug' => '/evil.example'], '//evil.example'];
+            yield [$strictRequirements, '/{slug}', ['slug' => '.+'], ['slug' => '//evil.example'], '///evil.example'];
+            yield [$strictRequirements, '/{dir}/{slug}', ['dir' => '.*'], ['dir' => '', 'slug' => 'evil.example'], '//evil.example'];
+        }
+    }
+
     public function testNoTrailingSlashForMultipleOptionalParameters()
     {
         $routes = $this->getRoutes('test', new Route('/category/{slug1}/{slug2}/{slug3}', ['slug2' => null, 'slug3' => null]));
@@ -497,10 +563,97 @@ class UrlGeneratorTest extends TestCase
         $this->assertSame('/app.php/a./.a/a../..a/...', $this->getGenerator($routes)->generate('test'));
     }
 
+    /**
+     * @dataProvider provideParametersThatMakeDotSegments
+     */
+    public function testParametersThatMakeDotSegments(string $routePath, array $requirements, array $parameters)
+    {
+        $routes = $this->getRoutes('test', new Route($routePath, [], $requirements));
+
+        $this->expectException(InvalidParameterException::class);
+        $this->getGenerator($routes)->generate('test', $parameters);
+    }
+
+    public static function provideParametersThatMakeDotSegments()
+    {
+        yield ['/foo/{path}/bar', ['path' => '.+'], ['path' => '../../..']];
+        yield ['/foo/{path}/bar', ['path' => '.+'], ['path' => '././.']];
+        yield ['/foo/{path}/bar', ['path' => '.+'], ['path' => '../././..']];
+        yield ['/foo/{path}', ['path' => '.+'], ['path' => '../../..']];
+        yield ['/foo/{path}', ['path' => '.+'], ['path' => '././.']];
+        yield ['/foo/{path}', ['path' => '.+'], ['path' => '../admin']];
+        yield ['/foo/{path}', ['path' => '.+'], ['path' => 'a/..']];
+        yield ['/{path}', ['path' => '.+'], ['path' => '/./evil.example']];
+        yield ['/user/{id}/edit', [], ['id' => '..']];
+        yield ['/user/{id}/edit', [], ['id' => '.']];
+        yield ['/foo/.{suffix}', [], ['suffix' => '.']];
+        yield ['/foo/.{suffix}', ['suffix' => '.+'], ['suffix' => '/bar']];
+        yield ['/foo/{path}./bar', ['path' => '.+'], ['path' => 'a/']];
+        yield ['/foo/{path}', ['path' => '.+'], ['path' => 'a%2F..%2F..%2Fadmin']];
+        yield ['/foo/{path}', ['path' => '.+'], ['path' => '..%2Fadmin']];
+        yield ['/foo/{path}/bar', ['path' => '.+'], ['path' => 'a/b%2F.']];
+        yield ['/foo/{a}{b}', ['a' => '.+', 'b' => '.+'], ['a' => 'x/..', 'b' => '%2Fy']];
+    }
+
+    /**
+     * @dataProvider provideNonStrictRequirements
+     */
+    public function testParametersThatMakeDotSegmentsInNonStrictMode(?bool $strictRequirements)
+    {
+        $routes = $this->getRoutes('test', new Route('/foo/{path}', [], ['path' => '.+']));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('error');
+        $generator = $this->getGenerator($routes, [], $logger);
+        $generator->setStrictRequirements($strictRequirements);
+
+        $this->assertSame('', $generator->generate('test', ['path' => '../admin']));
+    }
+
+    public static function provideNonStrictRequirements()
+    {
+        yield [false];
+        yield [null];
+    }
+
+    public function testParametersWithDotsThatDoNotMakeDotSegments()
+    {
+        $routes = $this->getRoutes('test', new Route('/foo/{path}.json', [], ['path' => '.+']));
+        $generator = $this->getGenerator($routes);
+
+        $this->assertSame('/app.php/foo/.../a../..a/.a/a..json', $generator->generate('test', ['path' => '.../a../..a/.a/a.']));
+        $this->assertSame('/app.php/foo/a/..json', $generator->generate('test', ['path' => 'a/.']));
+    }
+
     public function testEncodingOfSlashInPath()
     {
         $routes = $this->getRoutes('test', new Route('/dir/{path}/dir2', [], ['path' => '.+']));
         $this->assertSame('/app.php/dir/foo/bar%2Fbaz/dir2', $this->getGenerator($routes)->generate('test', ['path' => 'foo/bar%2Fbaz']));
+    }
+
+    public function testRequirementIsCheckedAgainstTheDecodedSlash()
+    {
+        $routes = $this->getRoutes('test', new Route('/dir/{path}/dir2', [], ['path' => '[a-z/]+']));
+        $this->assertSame('/app.php/dir/foo/bar%2Fbaz/dir2', $this->getGenerator($routes)->generate('test', ['path' => 'foo/bar%2Fbaz']));
+    }
+
+    public function testDefaultRequirementOfVariableDisallowsEncodedSlash()
+    {
+        $this->expectException(InvalidParameterException::class);
+        $routes = $this->getRoutes('test', new Route('/{page}.{_format}'));
+        $this->getGenerator($routes)->generate('test', ['page' => 'index', '_format' => 'sl%2Fash']);
+    }
+
+    public function testEncodedSlashInNonStrictMode()
+    {
+        $routes = $this->getRoutes('test', new Route('/{page}.{_format}'));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('error');
+        $generator = $this->getGenerator($routes, [], $logger);
+        $generator->setStrictRequirements(false);
+
+        $this->assertSame('', $generator->generate('test', ['page' => 'index', '_format' => 'sl%2Fash']));
     }
 
     public function testAdjacentVariables()
@@ -622,6 +775,140 @@ class UrlGeneratorTest extends TestCase
         $generator = $this->getGenerator($routes);
         $generator->setStrictRequirements(false);
         $this->assertSame('', $generator->generate('test', ['foo' => 'baz'], UrlGeneratorInterface::ABSOLUTE_PATH));
+    }
+
+    /**
+     * @dataProvider provideHostParametersWithForbiddenCharacters
+     */
+    public function testHostParameterWithForbiddenCharacters(string $value)
+    {
+        $routes = $this->getRoutes('test', new Route('/dashboard', [], [], [], '{tenant}.example.com'));
+
+        $this->expectException(InvalidParameterException::class);
+        $this->getGenerator($routes)->generate('test', ['tenant' => $value], UrlGeneratorInterface::ABSOLUTE_URL);
+    }
+
+    public static function provideHostParametersWithForbiddenCharacters()
+    {
+        yield ['evil%2Ecom#'];
+        yield ['3232235777/'];
+        yield ['evil?'];
+        yield ['user@evil'];
+        yield ['evil\\'];
+        yield ['evil:8080'];
+        yield ['evil example'];
+        yield ["evil\t"];
+        yield ["evil\n"];
+        yield ["evil\0"];
+        yield ["evil\x7F"];
+        yield ['evil<'];
+        yield ['evil>'];
+        yield ['evil^'];
+        yield ['evil|'];
+        yield ["evil\u{FF0E}com"];
+        yield ["evil\u{3002}com"];
+        yield ["evil\u{FF61}com"];
+    }
+
+    public function testHostParameterWithForbiddenCharactersAndPermissiveRequirement()
+    {
+        $routes = $this->getRoutes('test', new Route('/dashboard', [], ['tenant' => '.+'], [], '{tenant}.example.com'));
+
+        $this->expectException(InvalidParameterException::class);
+        $this->getGenerator($routes)->generate('test', ['tenant' => 'evil.example/'], UrlGeneratorInterface::ABSOLUTE_URL);
+    }
+
+    public function testHostParameterWithIpv6Literal()
+    {
+        $routes = $this->getRoutes('test', new Route('/dashboard', [], ['domain' => '.+'], [], '{domain}'));
+        $generator = $this->getGenerator($routes);
+
+        $this->assertSame('http://[::1]/app.php/dashboard', $generator->generate('test', ['domain' => '[::1]'], UrlGeneratorInterface::ABSOLUTE_URL));
+
+        $generator->setStrictRequirements(null);
+        $this->assertSame('http://[::1]/app.php/dashboard', $generator->generate('test', ['domain' => '[::1]'], UrlGeneratorInterface::ABSOLUTE_URL));
+    }
+
+    /**
+     * @dataProvider provideHostParametersThatAreNotIpv6Literals
+     */
+    public function testHostParameterThatIsNotAnIpv6Literal(string $value)
+    {
+        $routes = $this->getRoutes('test', new Route('/dashboard', [], ['domain' => '.+'], [], '{domain}'));
+
+        $this->expectException(InvalidParameterException::class);
+        $this->getGenerator($routes)->generate('test', ['domain' => $value], UrlGeneratorInterface::ABSOLUTE_URL);
+    }
+
+    public static function provideHostParametersThatAreNotIpv6Literals()
+    {
+        yield ['[::1]:80'];
+        yield ['[evil.com]'];
+        yield ['[::1]x'];
+    }
+
+    /**
+     * @dataProvider provideNonStrictRequirements
+     */
+    public function testHostParameterWithForbiddenCharactersInNonStrictMode(?bool $strictRequirements)
+    {
+        $routes = $this->getRoutes('test', new Route('/dashboard', [], [], [], '{tenant}.example.com'));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('error');
+        $generator = $this->getGenerator($routes, [], $logger);
+        $generator->setStrictRequirements($strictRequirements);
+
+        $this->assertSame('', $generator->generate('test', ['tenant' => 'evil%2Ecom#'], UrlGeneratorInterface::ABSOLUTE_URL));
+    }
+
+    /**
+     * @dataProvider provideRoutesWithAPlaceholder
+     */
+    public function testParameterThatIsNotAString(Route $route)
+    {
+        $routes = $this->getRoutes('test', $route);
+
+        $this->expectException(InvalidParameterException::class);
+        $this->expectExceptionMessage('Parameter "foo" for route "test" must be a string ("array" given) to generate a corresponding URL.');
+        $this->getGenerator($routes)->generate('test', ['foo' => ['evil.example']], UrlGeneratorInterface::ABSOLUTE_URL);
+    }
+
+    public static function provideRoutesWithAPlaceholder()
+    {
+        yield 'host' => [new Route('/about', [], [], [], '{foo}')];
+        yield 'path' => [new Route('/about/{foo}')];
+    }
+
+    /**
+     * @dataProvider provideNonStrictRequirements
+     */
+    public function testParameterThatIsNotAStringInNonStrictMode(?bool $strictRequirements)
+    {
+        $routes = $this->getRoutes('test', new Route('/about', [], [], [], '{foo}'));
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('error');
+        $generator = $this->getGenerator($routes, [], $logger);
+        $generator->setStrictRequirements($strictRequirements);
+
+        $this->assertSame('', $generator->generate('test', ['foo' => ['evil.example']], UrlGeneratorInterface::ABSOLUTE_URL));
+    }
+
+    public function testStringableParameters()
+    {
+        $routes = $this->getRoutes('test', new Route('/about/{foo}', [], [], [], '{bar}.example.com'));
+
+        $this->assertSame('http://bar.example.com/app.php/about/bar', $this->getGenerator($routes)->generate('test', ['foo' => new StringableObject(), 'bar' => new StringableObjectWithPublicProperty()], UrlGeneratorInterface::ABSOLUTE_URL));
+    }
+
+    public function testHostParameterWithValidCharacters()
+    {
+        $routes = $this->getRoutes('test', new Route('/dashboard', [], ['tenant' => '.+'], [], '{tenant}.example.com'));
+        $generator = $this->getGenerator($routes);
+
+        $this->assertSame('http://a-b_c.d.example.com/app.php/dashboard', $generator->generate('test', ['tenant' => 'a-b_c.d'], UrlGeneratorInterface::ABSOLUTE_URL));
+        $this->assertSame('http://bücher.example.com/app.php/dashboard', $generator->generate('test', ['tenant' => 'bücher'], UrlGeneratorInterface::ABSOLUTE_URL));
     }
 
     public function testHostIsCaseInsensitive()
@@ -964,6 +1251,26 @@ class UrlGeneratorTest extends TestCase
                 '/dir/',
                 '/dir/:subdir/',
                 './:subdir/',
+            ],
+            [
+                '/dir/file',
+                '/dir/\\\\example.com',
+                './\\\\example.com',
+            ],
+            [
+                '/dir/file',
+                '/dir/\\/example.com',
+                './\\/example.com',
+            ],
+            [
+                '/dir/file',
+                '/dir/ //example.com',
+                './ //example.com',
+            ],
+            [
+                '/dir/file',
+                "/dir/\t//example.com",
+                "./\t//example.com",
             ],
         ];
     }

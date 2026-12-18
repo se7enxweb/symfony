@@ -76,29 +76,29 @@ class Esi extends AbstractSurrogate
         }
 
         // we don't use a proper XML parser here as we can have ESI tags in a plain text response
-        $content = $response->getContent();
+        [$content, $sections] = self::maskCdataSections($response->getContent(), true);
         $content = preg_replace('#<esi\:remove>.*?</esi\:remove>#s', '', $content);
         $content = preg_replace('#<esi\:comment[^>]+>#s', '', $content);
 
         $boundary = self::generateBodyEvalBoundary();
-        $chunks = preg_split('#<esi\:include\s+(.*?)\s*(?:/|</esi\:include)>#', $content, -1, \PREG_SPLIT_DELIM_CAPTURE);
+        $chunks = preg_split('#(<esi\:include\s+(.*?)\s*(?:/|</esi\:include)>)#', $content, -1, \PREG_SPLIT_DELIM_CAPTURE);
 
         $i = 1;
         while (isset($chunks[$i])) {
             $options = [];
-            preg_match_all('/(src|onerror|alt)="([^"]*?)"/', $chunks[$i], $matches, \PREG_SET_ORDER);
+            preg_match_all('/(src|onerror|alt)="([^"]*?)"/', $chunks[$i + 1], $matches, \PREG_SET_ORDER);
             foreach ($matches as $set) {
                 $options[$set[1]] = $set[2];
             }
 
-            if (!isset($options['src'])) {
-                throw new \RuntimeException('Unable to process an ESI tag without a "src" attribute.');
+            // a tag without a readable "src" attribute, like one printed in a JSON string, is left as is
+            if (isset($options['src'])) {
+                $chunks[$i] = $boundary.$options['src']."\n".($options['alt'] ?? '')."\n".('continue' === ($options['onerror'] ?? ''))."\n";
             }
-
-            $chunks[$i] = $boundary.$options['src']."\n".($options['alt'] ?? '')."\n".('continue' === ($options['onerror'] ?? ''))."\n";
-            $i += 2;
+            $chunks[$i + 1] = '';
+            $i += 3;
         }
-        $content = $boundary.implode('', $chunks).$boundary;
+        $content = $boundary.strtr(implode('', $chunks), $sections).$boundary;
 
         $response->setContent($content);
         $response->headers->set('X-Body-Eval', 'ESI');

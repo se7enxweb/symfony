@@ -12,6 +12,7 @@
 namespace Symfony\Component\Mime\Tests\Header;
 
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\Mime\Exception\RfcComplianceException;
 use Symfony\Component\Mime\Header\UnstructuredHeader;
 
 class UnstructuredHeaderTest extends TestCase
@@ -113,7 +114,7 @@ class UnstructuredHeaderTest extends TestCase
     public function testEncodedWordsAreUsedToEncodedNonPrintableAscii()
     {
         // SPACE and TAB permitted
-        $nonPrintableBytes = array_merge(range(0x00, 0x08), range(0x10, 0x19), [0x7F]);
+        $nonPrintableBytes = array_merge(range(0x00, 0x08), range(0x0A, 0x1F), [0x7F]);
         foreach ($nonPrintableBytes as $byte) {
             $char = pack('C', $byte);
             $encodedChar = sprintf('=%02X', $byte);
@@ -243,5 +244,70 @@ class UnstructuredHeaderTest extends TestCase
     {
         $header = new UnstructuredHeader('Subject', 'test');
         $this->assertEquals('test', $header->getBody());
+    }
+
+    /**
+     * @dataProvider provideInvalidNames
+     */
+    public function testInvalidNameIsRejected(string $name)
+    {
+        $this->expectException(RfcComplianceException::class);
+
+        new UnstructuredHeader($name, 'value');
+    }
+
+    public static function provideInvalidNames()
+    {
+        yield [""];
+        yield ["X-A\r\nX-Injected: value"];
+        yield ["X-A\nX-Injected: value"];
+        yield ["X-A\rX-Injected: value"];
+        yield ["X-A: value\r\nX-Injected"];
+        yield ["X A"];
+        yield ["X-A\t"];
+        yield ["X-\x00A"];
+        yield ["X-\x7fA"];
+        yield ["X-\xc3\xa9"];
+    }
+
+    public function testValidNamesAreAccepted()
+    {
+        foreach (['Subject', 'X-Custom-Header', 'x-lower', '!#$%&\'*+-.^_`|~', 'Header-With-Digits-123', 'h:X-Mailgun-Tag', 'o:tag', 'v:my-var'] as $name) {
+            $this->assertSame($name, (new UnstructuredHeader($name, 'value'))->getName());
+        }
+    }
+
+    public function testManyEncodedWordsSeparatedByWhitespaceAreMerged()
+    {
+        $header = new UnstructuredHeader('Subject', 'é'.str_repeat('  é', 32767));
+        $encodedWord = '=?utf-8?Q?=C3=A9__=C3=A9?=';
+
+        $start = microtime(true);
+        $body = $header->getBodyAsString();
+
+        $this->assertLessThan(1, microtime(true) - $start);
+        $this->assertSame($encodedWord.str_repeat('  '.$encodedWord, 16383), $body);
+    }
+
+    public function testManyWordsWithoutLineLengthLimit()
+    {
+        $header = new UnstructuredHeader('Subject', rtrim(str_repeat('a ', 25600)));
+        $header->setMaxLineLength(\PHP_INT_MAX);
+
+        $start = microtime(true);
+        $header->toString();
+        $shortDuration = microtime(true) - $start;
+
+        $value = rtrim(str_repeat('a ', 256000));
+        $header = new UnstructuredHeader('Subject', $value);
+        $header->setMaxLineLength(\PHP_INT_MAX);
+
+        $start = microtime(true);
+        $string = $header->toString();
+        $duration = microtime(true) - $start;
+
+        // Ten times more words should take about ten times longer, not a hundred
+        $this->assertTrue($duration < 1 || $duration < 25 * $shortDuration);
+        $this->assertSame('Subject: '.$value, $string);
     }
 }

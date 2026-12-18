@@ -109,6 +109,57 @@ class ProfilerControllerTest extends WebTestCase
         $this->assertSame('_', $crawler->filter('.metrics .metric .value')->eq(0)->text());
     }
 
+    /**
+     * @dataProvider provideRefererLinks
+     */
+    public function testPanelActionLinksToHttpRefererOnly(string $referer, bool $isLinked)
+    {
+        $kernel = new WebProfilerBundleKernel();
+        $client = new KernelBrowser($kernel);
+
+        $client->request('POST', '/', [], [], ['HTTP_REFERER' => $referer]);
+        $crawler = $client->request('GET', '/_profiler/latest');
+
+        $this->assertCount($isLinked ? 1 : 0, $crawler->filter('a.referer'));
+    }
+
+    public static function provideRefererLinks(): iterable
+    {
+        yield ['http://localhost/form', true];
+        yield ['HTTPS://localhost/form', true];
+        yield ['javascript:alert(1)', false];
+        yield [' javascript:alert(1)', false];
+    }
+
+    /**
+     * @dataProvider provideRedirectLocations
+     */
+    public function testToolbarRedirectLinksToHttpLocationOnly(string $location, bool $isLinked)
+    {
+        $kernel = new WebProfilerBundleKernel(true);
+        $client = new KernelBrowser($kernel);
+
+        $crawler = $client->request('GET', '/redirect', ['location' => $location]);
+
+        $this->assertSame(200, $client->getResponse()->getStatusCode());
+
+        $links = $crawler->filter('.block-exception a');
+        if ($isLinked) {
+            $this->assertCount(1, $links);
+        }
+        foreach ($links as $link) {
+            $this->assertSame(1, preg_match('{^(https?://|/)}i', $link->getAttribute('href')));
+        }
+    }
+
+    public static function provideRedirectLocations(): iterable
+    {
+        yield ['http://localhost/target', true];
+        yield ['/target', true];
+        yield ['javascript:alert(1)', false];
+        yield ['javascript://%0aalert(1)', false];
+    }
+
     public function testToolbarActionWithProfilerDisabled()
     {
         $this->expectException(NotFoundHttpException::class);
@@ -143,6 +194,18 @@ class ProfilerControllerTest extends WebTestCase
             // "empty" is also a valid empty token case, see https://github.com/symfony/symfony/issues/10806
             ['empty'],
         ];
+    }
+
+    public function testOpenActionWithProfilerDisabled()
+    {
+        $this->expectException(NotFoundHttpException::class);
+        $this->expectExceptionMessage('The profiler must be enabled.');
+
+        $urlGenerator = $this->createMock(UrlGeneratorInterface::class);
+        $twig = $this->createMock(Environment::class);
+
+        $controller = new ProfilerController($urlGenerator, null, $twig, [], null, __DIR__.'/../..');
+        $controller->openAction(Request::create('/_profiler/open', Request::METHOD_GET, ['file' => 'README.md']));
     }
 
     /**

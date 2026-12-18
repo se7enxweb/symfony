@@ -16,6 +16,9 @@ use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpException;
+use Symfony\Component\Routing\Exception\ExceptionInterface;
+use Symfony\Component\Routing\Exception\InvalidParameterException;
+use Symfony\Component\Routing\Exception\RouteNotFoundException;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 /**
@@ -61,6 +64,7 @@ class RedirectController
         }
 
         $attributes = [];
+        $query = [];
         if (false === $ignoreAttributes || \is_array($ignoreAttributes)) {
             $attributes = $request->attributes->get('_route_params');
 
@@ -71,12 +75,16 @@ class RedirectController
                     $query = $request->query->all();
                 }
 
+                // keep the names the query string provides on its own, the parameters of the source route winning
+                $query = array_diff_key($query, (array) $attributes);
                 $attributes = array_merge($query, $attributes);
             }
 
             unset($attributes['route'], $attributes['permanent'], $attributes['ignoreAttributes'], $attributes['keepRequestMethod'], $attributes['keepQueryParams']);
+            unset($query['route'], $query['permanent'], $query['ignoreAttributes'], $query['keepRequestMethod'], $query['keepQueryParams']);
             if ($ignoreAttributes) {
                 $attributes = array_diff_key($attributes, array_flip($ignoreAttributes));
+                $query = array_diff_key($query, array_flip($ignoreAttributes));
             }
         }
 
@@ -86,7 +94,94 @@ class RedirectController
             $statusCode = $permanent ? 301 : 302;
         }
 
-        return new RedirectResponse($this->router->generate($route, $attributes, UrlGeneratorInterface::ABSOLUTE_URL), $statusCode);
+        $url = $this->generateUrl($route, $attributes);
+
+        // the query string is chosen by the client: it may fill query parameters and path placeholders of the
+        // target route, but not its host, which would make the redirection point to a site of its choosing;
+        // leaving a parameter out can select another route of the same name, whose host is checked in turn
+        while ($query && null !== ($host = self::getUrlHost($url)) && strtolower($host) !== $request->getHost() && $hostParameters = $this->getHostParameters($route, $attributes, $query, $host)) {
+            $attributes = array_diff_key($attributes, $hostParameters);
+            $query = array_diff_key($query, $hostParameters);
+            $url = $this->generateUrl($route, $attributes);
+        }
+
+        return new RedirectResponse($url, $statusCode);
+    }
+
+    private function generateUrl(string $route, array $attributes): string
+    {
+        try {
+            $url = $this->router->generate($route, $attributes, UrlGeneratorInterface::ABSOLUTE_URL);
+        } catch (InvalidParameterException $e) {
+            throw new HttpException(404, $e->getMessage(), $e);
+        }
+
+        // the generator returns an empty string instead of throwing when requirements are not strict
+        if ('' === $url) {
+            throw new HttpException(404);
+        }
+
+        return $url;
+    }
+
+    /**
+     * Returns the parameters of the query string that fill a placeholder of the host of the target route.
+     *
+     * A parameter fills the host when another value of the parameter changes the host. The routes are not
+     * read, because that would load all of them on each redirection in production.
+     */
+    private function getHostParameters(string $route, array $attributes, array $query, string $host): array
+    {
+        $hostParameters = [];
+
+        foreach ($query as $name => $value) {
+            // the value of a host placeholder is found as is in the host
+            if (!\is_scalar($value) || '' === $value = (string) $value) {
+                continue;
+            }
+            if (false === stripos($host, $value)) {
+                continue;
+            }
+
+            // Try values that fit common route requirements, including valid IPv6 literals.
+            $otherValues = [
+                strtr($value, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz1234567890'),
+                strtr($value, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', 'bcdefghijklmnopqrstuvwxyzaBCDEFGHIJKLMNOPQRSTUVWXYZA1234567890'),
+                $value.$value,
+            ];
+            if ('[' === $value[0] && ']' === $value[-1]) {
+                array_unshift($otherValues, '[::1]' !== $value ? '[::1]' : '[::2]');
+            }
+
+            // If none can be generated, assume the parameter fills the host.
+            $fillsHost = true;
+            foreach ($otherValues as $otherValue) {
+                if ($otherValue === $value) {
+                    continue;
+                }
+
+                try {
+                    $otherUrl = $this->router->generate($route, [$name => $otherValue] + $attributes, UrlGeneratorInterface::ABSOLUTE_URL);
+                } catch (RouteNotFoundException $e) {
+                    // Keep a route selector such as "_locale".
+                    $fillsHost = false;
+                    break;
+                } catch (ExceptionInterface $e) {
+                    continue;
+                }
+
+                if ('' !== $otherUrl) {
+                    $fillsHost = self::getUrlHost($otherUrl) !== $host;
+                    break;
+                }
+            }
+
+            if ($fillsHost) {
+                $hostParameters[$name] = true;
+            }
+        }
+
+        return $hostParameters;
     }
 
     /**
@@ -119,7 +214,7 @@ class RedirectController
             $statusCode = $permanent ? 301 : 302;
         }
 
-        if (null === $scheme) {
+        if (!\in_array($scheme = strtolower($scheme ?? ''), ['http', 'https'], true)) {
             $scheme = $request->getScheme();
         }
 
@@ -127,8 +222,11 @@ class RedirectController
             $path = $scheme.':'.$path;
         }
 
+        $urlParts = parse_url($path);
+
         // redirect if the path is a full URL
-        if (parse_url($path, \PHP_URL_SCHEME)) {
+        // a host is required for http(s) URLs, since browsers resolve "https:\\example.com" to another host
+        if (isset($urlParts['scheme']) && (isset($urlParts['host']) || !\in_array(strtolower($urlParts['scheme']), ['http', 'https'], true))) {
             return new RedirectResponse($path, $statusCode);
         }
 
@@ -168,6 +266,11 @@ class RedirectController
             }
         }
 
+        // a path that doesn't start with "/" would change the host
+        if (!str_starts_with($path, '/')) {
+            $path = '/'.$path;
+        }
+
         $url = $scheme.'://'.$request->getHost().$port.$request->getBaseUrl().$path.$qs;
 
         return new RedirectResponse($url, $statusCode);
@@ -190,5 +293,19 @@ class RedirectController
         }
 
         throw new \RuntimeException(sprintf('The parameter "path" or "route" is required to configure the redirect action in "%s" routing configuration.', $request->attributes->get('_route')));
+    }
+
+    /**
+     * Returns the host of a generated URL, byte for byte.
+     *
+     * parse_url() is not used because it replaces control characters, and more bytes depending on the locale.
+     */
+    private static function getUrlHost(string $url): ?string
+    {
+        if (!preg_match('#^(?:[a-zA-Z][a-zA-Z0-9+.\-]*+:)?//([^/?\#\\\\]*+)#', $url, $m)) {
+            return null;
+        }
+
+        return preg_replace('/:[0-9]*+$/D', '', $m[1]);
     }
 }

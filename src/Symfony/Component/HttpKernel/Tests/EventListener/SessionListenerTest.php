@@ -26,6 +26,7 @@ use Symfony\Component\HttpFoundation\Session\Storage\NativeSessionStorage;
 use Symfony\Component\HttpFoundation\Session\Storage\NativeSessionStorageFactory;
 use Symfony\Component\HttpFoundation\Session\Storage\PhpBridgeSessionStorageFactory;
 use Symfony\Component\HttpFoundation\Session\Storage\SessionStorageFactoryInterface;
+use Symfony\Component\HttpFoundation\Session\Storage\SessionStorageInterface;
 use Symfony\Component\HttpKernel\DataCollector\RequestDataCollector;
 use Symfony\Component\HttpKernel\Event\FinishRequestEvent;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
@@ -219,16 +220,54 @@ class SessionListenerTest extends TestCase
     /**
      * @runInSeparateProcess
      */
+    public function testSessionIdKeptByPhpFromAPreviousRequestIsIgnored()
+    {
+        $previousSessionId = $this->createValidSessionId();
+
+        $this->assertSame($previousSessionId, session_id());
+
+        $request = new Request();
+        $request->cookies->set('PHPSESSID', 'REQUEST-SESSION-ID');
+
+        $listener = $this->createListener($request, new NativeSessionStorageFactory());
+
+        $kernel = $this->createStub(HttpKernelInterface::class);
+        $listener->onKernelRequest(new RequestEvent($kernel, $request, HttpKernelInterface::MAIN_REQUEST));
+
+        $this->assertSame('REQUEST-SESSION-ID', $request->getSession()->getId());
+    }
+
+    /**
+     * @runInSeparateProcess
+     */
     public function testNewSessionIdIsNotOverwritten()
     {
         $newSessionId = $this->createValidSessionId();
 
         $this->assertNotEmpty($newSessionId);
 
+        // the id comes from the storage factory below, not from the state PHP kept from a previous request
+        session_id('');
+
         $request = new Request();
         $request->cookies->set('PHPSESSID', 'OLD-SESSION-ID');
 
-        $listener = $this->createListener($request, new NativeSessionStorageFactory());
+        $listener = $this->createListener($request, new class($newSessionId) implements SessionStorageFactoryInterface {
+            private $sessionId;
+
+            public function __construct(string $sessionId)
+            {
+                $this->sessionId = $sessionId;
+            }
+
+            public function createStorage(?Request $request): SessionStorageInterface
+            {
+                $storage = new NativeSessionStorage();
+                $storage->setId($this->sessionId);
+
+                return $storage;
+            }
+        });
 
         $kernel = $this->createMock(HttpKernelInterface::class);
         $listener->onKernelRequest(new RequestEvent($kernel, $request, HttpKernelInterface::MAIN_REQUEST));
@@ -555,12 +594,11 @@ class SessionListenerTest extends TestCase
 
         $response = new Response();
         $response->setPrivate();
-        $expiresHeader = gmdate('D, d M Y H:i:s', time() + 600).' GMT';
         $response->setMaxAge(600);
         $listener->onKernelResponse(new ResponseEvent($kernel, new Request(), HttpKernelInterface::MAIN_REQUEST, $response));
 
         $this->assertTrue($response->headers->has('expires'));
-        $this->assertSame($expiresHeader, $response->headers->get('expires'));
+        $this->assertEqualsWithDelta(time() + 600, $response->getExpires()->getTimestamp(), 1);
         $this->assertFalse($response->headers->has('max-age'));
         $this->assertSame('600', $response->headers->getCacheControlDirective('max-age'));
         $this->assertFalse($response->headers->hasCacheControlDirective('public'));
@@ -584,11 +622,10 @@ class SessionListenerTest extends TestCase
         $listener->onKernelRequest(new RequestEvent($kernel, $request, HttpKernelInterface::MAIN_REQUEST));
 
         $response = new Response();
-        $expiresHeader = gmdate('D, d M Y H:i:s', time()).' GMT';
         $listener->onKernelResponse(new ResponseEvent($kernel, new Request(), HttpKernelInterface::MAIN_REQUEST, $response));
 
         $this->assertTrue($response->headers->has('expires'));
-        $this->assertSame($expiresHeader, $response->headers->get('expires'));
+        $this->assertEqualsWithDelta(time(), $response->getExpires()->getTimestamp(), 1);
         $this->assertFalse($response->headers->has('max-age'));
         $this->assertSame('0', $response->headers->getCacheControlDirective('max-age'));
         $this->assertFalse($response->headers->hasCacheControlDirective('public'));

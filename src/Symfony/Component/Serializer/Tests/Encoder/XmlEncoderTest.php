@@ -463,6 +463,41 @@ XML;
         ], $this->encoder->decode($source, 'xml'));
     }
 
+    public function testDecodeNamespacesOfRootNode()
+    {
+        $source = '<app:response xmlns:app="http://www.w3.org/2007/app" xmlns="" xmlns:media="http://example.com/?a=1&amp;b=2" xmlns:xml="http://www.w3.org/XML/1998/namespace" app:foo="bar">'.
+            '<media:group xmlns:gd="http://schemas.google.com/g/2005"/>'.
+            '</app:response>';
+
+        $this->assertSame([
+            '@app:foo' => 'bar',
+            'media:group' => '',
+            '@xmlns:media' => 'http://example.com/?a=1&b=2',
+            '@xmlns' => null,
+            '@xmlns:app' => 'http://www.w3.org/2007/app',
+        ], $this->encoder->decode($source, 'xml'));
+    }
+
+    public function testDecodeManyNamespacesOfRootNodeInLinearTime()
+    {
+        $source = '<response';
+        for ($i = 0; $i < 25000; ++$i) {
+            $source .= ' xmlns:n'.$i.'="urn:n"';
+        }
+        $source .= '><foo/></response>';
+
+        $start = microtime(true);
+        (new \DOMDocument())->loadXML($source);
+        $parsingTime = microtime(true) - $start;
+
+        $start = microtime(true);
+        $data = $this->encoder->decode($source, 'xml');
+        $decodingTime = microtime(true) - $start;
+
+        $this->assertSame('urn:n', $data['@xmlns:n24999']);
+        $this->assertLessThan(10 * $parsingTime + 0.1, $decodingTime);
+    }
+
     public function testDecodeScalarWithAttribute()
     {
         $source = '<?xml version="1.0"?>'."\n".
@@ -635,6 +670,87 @@ XML;
             'xml',
             [XmlEncoder::DECODER_IGNORED_NODE_TYPES => [\XML_DOCUMENT_TYPE_NODE]]
         ));
+    }
+
+    /**
+     * @dataProvider provideDocumentsWithDocType
+     */
+    public function testDocTypeIsRefusedBeforeParsing(string $xml)
+    {
+        $this->expectException(NotEncodableValueException::class);
+        $this->expectExceptionMessage('Document types are not allowed.');
+
+        $this->encoder->decode($xml, 'xml');
+    }
+
+    public static function provideDocumentsWithDocType(): iterable
+    {
+        $xml = '<!DOCTYPE response><response>';
+
+        yield 'without declaration' => [$xml];
+        yield 'after prolog content' => ["\xEF\xBB\xBF".'<?xml version="1.0"?><!-- comment --><?example value?>'.$xml];
+
+        $document = '<?xml version="1.0" encoding="UTF-16"?>'.$xml;
+
+        yield 'UTF-16LE with BOM' => ["\xFF\xFE".pack('v*', ...unpack('C*', $document))];
+        yield 'UTF-16BE with BOM' => ["\xFE\xFF".pack('n*', ...unpack('C*', $document))];
+        yield 'UTF-16BE with declaration' => [pack('n*', ...unpack('C*', $document))];
+        yield 'UTF-32BE' => [pack('N*', ...unpack('C*', $document))];
+        yield 'malformed processing instruction' => ['<?<!-- ?> -->'.$xml];
+        yield 'declaration closed without question mark' => ['<?xml version="1.0">'.$xml.'?><response/></response>'];
+        yield 'declaration closed without question mark, after encoding' => ['<?xml version="1.0" encoding="UTF-8" >'.$xml.'<!-- ?><response> -->'];
+        yield 'EBCDIC' => ["\x4C\x6F\xA7\x94\x93\x40\xA5\x85\x99\xA2\x89\x96\x95\x7E\x7F\xF1\x4B\xF0\x7F\x6F\x6E\x4C\x5A\xC4\xD6\xC3\xE3\xE8\xD7\xC5\x40\x99\x6E\x4C\x99\x6E"];
+        yield 'escape sequence in ISO-2022-JP' => ['<?xml version="1.0" encoding="ISO-2022-JP"?><!DOC'."\e(B".'TYPE response><response>'];
+        yield 'long processing instruction target' => ['<?'.str_repeat('a', 50000)."\xC3\xA9 ".$xml.'<!-- ?><response> -->'];
+        yield 'long processing instruction target once decoded' => ['<?xml version="1.0" encoding="ISO-8859-1"?><?'.str_repeat("\xE9", 25001).' '.$xml.'<!-- ?><response> -->'];
+        yield 'too long prolog' => ['<!-- '.str_repeat('a', 50000).' --><response><![CDATA['.$xml.']]></response>'];
+        yield 'UCS-4 with a byte order mark in the keyword' => [pack('N*', ...unpack('C*', '<!'))."\0\0\xFE\xFF".pack('N*', ...unpack('C*', substr($xml, 2)))];
+        yield 'UCS-4 with a reversed byte order mark in the keyword' => [pack('N*', ...unpack('C*', '<!'))."\xFF\xFE\0\0".pack('V*', ...unpack('C*', substr($xml, 2)))];
+
+        if (\function_exists('iconv') && false !== @iconv('UTF-7', 'UTF-8', '+ADw-')) {
+            yield 'UTF-7' => ['<?xml version="1.0" encoding="UTF-7"?>+ADwAIQ-DOCTYPE response+AD4APA-response+AD4-'];
+            yield 'UTF-7 without white space before the encoding' => ['<?xml version="1.0"encoding="UTF-7"?>+ADwAIQ-DOCTYPE response+AD4APA-response+AD4-'];
+            yield 'UTF-7 after many blanks' => ['<?xml version="1.0"'.str_repeat(' ', 1000000).'encoding="UTF-7"?>+ADwAIQ-DOCTYPE response+AD4APA-response+AD4-'];
+        }
+    }
+
+    /**
+     * @dataProvider provideDocumentsWithDocTypeText
+     */
+    public function testDocTypeTextIsAllowed(string $xml)
+    {
+        $this->assertSame('<!DOCTYPE response>', $this->encoder->decode($xml, 'xml'));
+    }
+
+    public static function provideDocumentsWithDocTypeText(): iterable
+    {
+        $xml = '<!-- <!DOCTYPE response> --><?example value?><response><![CDATA[<!DOCTYPE response>]]></response>';
+
+        yield 'UTF-8' => [$xml];
+        yield 'ISO-8859-1' => ['<?xml version="1.0" encoding="ISO-8859-1"?>'."<?ex\xE9mple value?>".$xml];
+        $windows1252 = '<?xml version="1.0" encoding="Windows-1252"?>';
+        if (@(new \DOMDocument())->loadXML($windows1252."<response>\x80</response>")) {
+            yield 'Windows-1252' => [$windows1252."<?ex\xE9mple \x80?>".$xml];
+        }
+        yield 'long prolog' => ['<!-- '.str_repeat('a', 40000).' -->'.$xml];
+        yield 'long prolog in ISO-8859-1' => ['<?xml version="1.0" encoding="ISO-8859-1"?><!-- '.str_repeat("\xE9", 15000).' -->'.$xml];
+        yield 'Unicode processing instruction' => ['<?exémple value?>'.$xml];
+    }
+
+    public function testDecodeUtf16WithBytesOfByteOrderMarks()
+    {
+        $document = pack('v*', ...unpack('C*', '<?xml version="1.0" encoding="UTF-16"?><response>')).pack('v*', 0xFEFF, 0xFE44, 0xFF, 0xFF21).pack('v*', ...unpack('C*', '</response>'));
+
+        $this->assertSame("\u{FEFF}\u{FE44}\u{FF}\u{FF21}", $this->encoder->decode("\xFF\xFE".$document, 'xml'));
+    }
+
+    public function testDecodeOtherDeclaredEncoding()
+    {
+        if (!\function_exists('iconv') || false === @iconv('UTF-7', 'UTF-8', 'caf+AOk-')) {
+            $this->markTestSkipped('UTF-7 conversion is not available.');
+        }
+
+        $this->assertSame("caf\xC3\xA9", $this->encoder->decode('<?xml version="1.0" encoding="UTF-7"?><response>caf+AOk-</response>', 'xml'));
     }
 
     public function testDecodePreserveComments()
@@ -900,6 +1016,29 @@ XML;
         $data = ['#comment' => ' foo '];
 
         $this->assertEquals($expected, $this->encoder->encode($data, 'xml'));
+    }
+
+    public function testEncodeCommentWithHyphens()
+    {
+        $this->assertSame('<?xml version="1.0"?>'."\n".'<response><!-- - foo-bar > --></response>'."\n", $this->encoder->encode(['#comment' => ' - foo-bar > '], 'xml'));
+    }
+
+    /**
+     * @dataProvider provideCommentsThatAreNotWellFormed
+     */
+    public function testEncodeCommentThatIsNotWellFormed(string $comment)
+    {
+        $this->expectException(NotEncodableValueException::class);
+        $this->expectExceptionMessage('An XML comment cannot contain "--" nor end with "-".');
+
+        $this->encoder->encode(['metadata' => ['#comment' => $comment], 'role' => 'user'], 'xml');
+    }
+
+    public static function provideCommentsThatAreNotWellFormed(): iterable
+    {
+        yield 'end of comment' => [' --></metadata><role>admin</role><metadata><!--'];
+        yield 'double hyphen' => ['foo--bar'];
+        yield 'trailing hyphen' => ['foo-'];
     }
 
     public function testEncodeWithoutPi()
