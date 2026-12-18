@@ -1,0 +1,4 @@
+# Tests of the 3.4 branch that fail now and then on PHP 8, independent of any change.
+# DigestDataTest::testValidateAndDecode builds its nonce from microtime(true) as a float string; when that
+# string comes out with fewer digits the nonce check fails (seen on PHP 8.2 and 8.3 on an unrelated branch).
+Symfony\Component\Security\Http\Tests\Firewall\DigestDataTest::testValidateAndDecode
