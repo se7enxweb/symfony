@@ -25,6 +25,7 @@ use Symfony\Component\HttpKernel\EventListener\ValidateRequestListener;
 use Symfony\Component\HttpKernel\HttpKernel;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\Routing\Exception\NoConfigurationException;
+use Symfony\Component\Routing\Matcher\UrlMatcherInterface;
 use Symfony\Component\Routing\RequestContext;
 
 class RouterListenerTest extends TestCase
@@ -205,6 +206,29 @@ class RouterListenerTest extends TestCase
         $response = $kernel->handle($request);
         $this->assertSame(404, $response->getStatusCode());
         $this->assertStringContainsString('Welcome', $response->getContent());
+    }
+
+    public function testRoutingContextOfTheParentIsRestoredAfterNestedMainRequest()
+    {
+        $context = new RequestContext();
+        $matcher = $this->getMockBuilder(UrlMatcherInterface::class)->getMock();
+        $matcher->method('getContext')->willReturn($context);
+
+        $requestStack = new RequestStack();
+        $dispatcher = new EventDispatcher();
+        $dispatcher->addSubscriber(new RouterListener($matcher, $requestStack, $context));
+        $kernel = new HttpKernel($dispatcher, new ControllerResolver(), $requestStack, new ArgumentResolver());
+
+        $request = Request::create('http://example.com/');
+        $request->attributes->set('_controller', function () use ($kernel, $context) {
+            $nestedRequest = Request::create('https://example.org/');
+            $nestedRequest->attributes->set('_controller', function () { return new Response(); });
+            $kernel->handle($nestedRequest);
+
+            return new Response($context->getScheme().'://'.$context->getHost());
+        });
+
+        $this->assertSame('http://example.com', $kernel->handle($request)->getContent());
     }
 
     public function testRequestWithBadHost()
