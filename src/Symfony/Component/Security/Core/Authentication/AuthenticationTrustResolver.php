@@ -12,6 +12,7 @@
 namespace Symfony\Component\Security\Core\Authentication;
 
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
+use Symfony\Component\Security\Core\Role\SwitchUserRole;
 
 /**
  * The default implementation of the authentication trust resolver.
@@ -52,6 +53,14 @@ class AuthenticationTrustResolver implements AuthenticationTrustResolverInterfac
     {
         if (null === $token) {
             return false;
+        }
+
+        // an impersonation is only as trusted as the authentication of the impersonator
+        foreach ((array) $token->getRoles() as $role) {
+            if ($role instanceof SwitchUserRole) {
+                $token = $role->getSource();
+                break;
+            }
         }
 
         return $token instanceof $this->rememberMeClass;
