@@ -67,11 +67,11 @@ abstract class Kernel implements KernelInterface, RebootableInterface, Terminabl
     private $requestStackSize = 0;
     private $resetServices = false;
 
-    const VERSION = '3.4.60';
-    const VERSION_ID = 30460;
+    const VERSION = '3.4.61';
+    const VERSION_ID = 30461;
     const MAJOR_VERSION = 3;
     const MINOR_VERSION = 4;
-    const RELEASE_VERSION = 60;
+    const RELEASE_VERSION = 61;
     const EXTRA_VERSION = '';
 
     const END_OF_MAINTENANCE = '11/2020';
