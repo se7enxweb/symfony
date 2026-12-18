@@ -7,6 +7,52 @@ in 3.4 minor versions.
 To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v3.4.0...v3.4.1
 
+* 3.4.60 (se7enxweb/symfony)
+
+ Security fixes backported from upstream 5.4/6.4/7.x to the 3.4 line, each with tests. Packagist's advisories for
+ these list all of 3.4 as affected, so projects on this fork list the advisory ids in config.policy.advisories.ignore-id
+ and config.audit.ignore with the reason each one is fixed here or does not apply.
+
+ * security #cve-2026-118513 [Security/Http] X509AuthenticationListener reads emailAddress only from a whole RDN of the DN
+ * security #cve-2026-118514 [HttpFoundation] RequestMatcher allows HEAD whenever GET is allowed
+ * security #cve-2026-118515 [Serializer] DataUriNormalizer never builds UploadedFile or other SplFileInfo objects from request data
+ * security #cve-2026-121623 [Serializer] DataUriNormalizer lowercases the scheme before opening a data URI
+ * security #cve-2026-123125 [Validator] The Ip constraint's private/reserved/public modes reject IPv4-mapped and IPv4-compatible spellings
+ * security #cve-2026-123339 [HttpKernel] RouterListener restores the parent's router context after a sub-request
+ * security #cve-2026-123792 [Yaml] Possessive patterns and offset matching remove the exponential and quadratic parse times
+ * security #cve-2026-123824 [Config] XmlUtils::parse() no longer sets validateOnParse
+ * security #cve-2026-133743 [HttpKernel] SubRequestHandler trusts 127.0.0.1 only for the sub-request it builds
+ * security #cve-2026-133746 [Routing] UrlGenerator encodes a leading "//" and rejects parameters that add dot segments
+ * security #cve-2026-133748 [HttpFoundation] IpUtils checks IPv4-mapped addresses against IPv4 subnets as their IPv4 host
+ * security #cve-2026-133749 [Security/Guard] Programmatic Guard logins run the user checker's checkPostAuth()
+ * security #cve-2026-133754 [Routing] UrlGenerator rejects host placeholder values with characters not allowed in a host
+ * security #cve-2026-133761 [Serializer] CsvEncoder bounds header depth and the arrays rows can build
+ * security #cve-2026-134790 [Security/Http] HttpUtils ends the host of a redirect target at "/", "\", "?" or "#"
+ * security #cve-2026-135802 [HttpFoundation] The base URL is empty when the request URI starts with "//" or "/\"
+ * security #cve-2026-149601 [HttpFoundation] Memcached, MongoDB and PDO session handlers do not recreate a destroyed session
+ * security #cve-2026-149603 [HttpFoundation] FileBag ignores $_FILES entries with only some of the file keys
+ * security #cve-2026-149609 [Serializer] CsvEncoder handles a flat and a nested header sharing a key
+ * security #cve-2026-149611 [Serializer] XmlEncoder refuses document types before libxml loads the document
+ * security #cve-2026-149615 [Serializer] Groups declared on an interface no longer leak to the parent class
+ * security #cve-2026-149616 [Form] CsrfValidationListener checks the token even when the request exceeds post_max_size
+ * security #cve-2026-149617 [HttpKernel] HttpCache ignores ESI/SSI tags in CDATA sections and comments, and bounds nested includes
+ * security #cve-2026-149618 [HttpKernel] HttpCache does not apply default_ttl to private responses
+ * security #cve-2026-149619 [Routing] Routes made only of optional variables no longer match an empty first segment
+ * security #cve-2026-149622 [HttpFoundation] All lines of a trusted forwarded header are read as one list
+ * security #cve-2026-149623 [HttpKernel] HttpCache revalidates with the cache entry's validators only
+ * security #cve-2026-149627 [Security/Core] Impersonating from a remember-me login does not grant IS_AUTHENTICATED_FULLY
+ * security #cve-2026-149628 [HttpKernel] UriSigner rejects URIs whose parameter names PHP reads differently
+ * security #cve-2026-149629 [Security/Http] Logins after the session was saved still migrate the session id
+ * security #cve-2026-149630 [Debug][HttpKernel] "{exception}" in an exception message is no longer interpolated by loggers
+ * security #cve-2026-149632 [Security/Http][SecurityBundle] Remember-me cookies are bound to the user provider realm
+ * security #cve-2026-151724 [DomCrawler] With libxml < 2.12, addXmlContent() refuses doctypes that declare entities
+ * security #cve-2026-151726 [HttpFoundation] PdoSessionHandler keeps the TLS options of PostgreSQL URLs
+ * security #cve-2026-151744 [Validator] ImageValidator no longer decodes an image it already rejected
+ * not applicable: cve-2026-149604, cve-2026-149605, cve-2026-149607 (Mime) and cve-2026-149624, cve-2026-149625,
+   cve-2026-149626, cve-2026-149631, cve-2026-149634 (HttpClient), components the 3.4 line does not have;
+   cve-2026-149620 (3.4 has no localized routes or {!var} syntax), cve-2026-149621 (3.4's RedirectController has no
+   keepQueryParams), cve-2026-133759 (3.4's DoctrineTokenProvider keeps no previous token and has no token verifier)
+
 * 3.4.58 (se7enxweb/symfony)
 
  Security fixes backported from upstream 4.4/5.4 to the 3.4 line. Packagist's advisories for these list all of
