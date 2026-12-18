@@ -95,6 +95,9 @@ class DataUriNormalizer implements NormalizerInterface, DenormalizerInterface
             throw new NotNormalizableValueException('The provided "data:" URI is not valid.');
         }
 
+        // PHP opens a "data:" URI as a local path when its scheme is not lowercase
+        $data = 'data:'.substr($data, 5);
+
         try {
             switch ($type) {
                 case 'Symfony\Component\HttpFoundation\File\File':
