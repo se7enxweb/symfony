@@ -110,7 +110,7 @@ class InlineFragmentRendererTest extends TestCase
         $expectedSubRequest->headers->set('x-forwarded-for', ['127.0.0.1']);
         $expectedSubRequest->server->set('HTTP_X_FORWARDED_FOR', '127.0.0.1');
 
-        $strategy = new InlineFragmentRenderer($this->getKernelExpectingRequest($expectedSubRequest));
+        $strategy = new InlineFragmentRenderer($this->getKernelExpectingRequest($expectedSubRequest, false, Request::HEADER_X_FORWARDED_FOR));
         $this->assertSame('foo', $strategy->render('/', Request::create('/'))->getContent());
 
         Request::setTrustedProxies([], -1);
@@ -348,9 +348,13 @@ class InlineFragmentRendererTest extends TestCase
     /**
      * Creates a Kernel expecting a request equals to $request
      * Allows delta in comparison in case REQUEST_TIME changed by 1 second.
+     *
+     * @param int|null $trustedHeaderSet The trusted header set the sub-request is expected to carry, defaults to the global one
      */
-    private function getKernelExpectingRequest(Request $request, $strict = false)
+    private function getKernelExpectingRequest(Request $request, $strict = false, $trustedHeaderSet = null)
     {
+        $request->server->set(Request::SUB_REQUEST_TRUSTED_HEADER_SET, null !== $trustedHeaderSet ? $trustedHeaderSet : Request::getTrustedHeaderSet());
+
         $kernel = $this->getMockBuilder('Symfony\Component\HttpKernel\HttpKernelInterface')->getMock();
         $kernel
             ->expects($this->once())

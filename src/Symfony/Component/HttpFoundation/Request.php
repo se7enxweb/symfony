@@ -48,6 +48,8 @@ class Request
     /** @deprecated since version 3.3, to be removed in 4.0 */
     const HEADER_CLIENT_PORT = self::HEADER_X_FORWARDED_PORT;
 
+    const SUB_REQUEST_TRUSTED_HEADER_SET = 'SYMFONY_SUB_REQUEST_TRUSTED_HEADER_SET';
+
     const METHOD_HEAD = 'HEAD';
     const METHOD_GET = 'GET';
     const METHOD_POST = 'POST';
@@ -2128,23 +2130,44 @@ class Request
      */
     public function isFromTrustedProxy()
     {
-        return self::$trustedProxies && IpUtils::checkIp($this->server->get('REMOTE_ADDR'), self::$trustedProxies);
+        return null !== $this->getSubRequestTrustedHeaderSet() || (self::$trustedProxies && IpUtils::checkIp($this->server->get('REMOTE_ADDR'), self::$trustedProxies));
+    }
+
+    /**
+     * Returns the trusted header set of a request built by HttpKernel's SubRequestHandler, which comes from 127.0.0.1.
+     *
+     * @return int|null
+     */
+    private function getSubRequestTrustedHeaderSet()
+    {
+        if ('127.0.0.1' !== $this->server->get('REMOTE_ADDR') || !$this->server->has(self::SUB_REQUEST_TRUSTED_HEADER_SET)) {
+            return null;
+        }
+
+        return (int) $this->server->get(self::SUB_REQUEST_TRUSTED_HEADER_SET);
     }
 
     private function getTrustedValues($type, $ip = null)
     {
         $clientValues = [];
         $forwardedValues = [];
+        $trustedHeaders = self::$trustedHeaders;
 
-        if (self::$trustedHeaders[$type] && $this->headers->has(self::$trustedHeaders[$type])) {
+        if (null !== $subRequestTrustedHeaderSet = $this->getSubRequestTrustedHeaderSet()) {
+            foreach (self::$trustedHeaderNames as $header => $name) {
+                $trustedHeaders[$header] = $header & $subRequestTrustedHeaderSet ? $name : null;
+            }
+        }
+
+        if ($trustedHeaders[$type] && $this->headers->has($trustedHeaders[$type])) {
             // the lines of a header make one comma-separated list, in which proxies append their values
-            foreach (explode(',', implode(',', $this->headers->get(self::$trustedHeaders[$type], null, false))) as $v) {
+            foreach (explode(',', implode(',', $this->headers->get($trustedHeaders[$type], null, false))) as $v) {
                 $clientValues[] = (self::HEADER_CLIENT_PORT === $type ? '0.0.0.0:' : '').trim($v);
             }
         }
 
-        if (self::$trustedHeaders[self::HEADER_FORWARDED] && $this->headers->has(self::$trustedHeaders[self::HEADER_FORWARDED])) {
-            $forwardedValues = implode(',', $this->headers->get(self::$trustedHeaders[self::HEADER_FORWARDED], null, false));
+        if ($trustedHeaders[self::HEADER_FORWARDED] && $this->headers->has($trustedHeaders[self::HEADER_FORWARDED])) {
+            $forwardedValues = implode(',', $this->headers->get($trustedHeaders[self::HEADER_FORWARDED], null, false));
             $forwardedValues = preg_match_all(sprintf('{(?:%s)="?([a-zA-Z0-9\.:_\-/\[\]]*+)}', self::$forwardedParams[$type]), $forwardedValues, $matches) ? $matches[1] : [];
             if (self::HEADER_CLIENT_PORT === $type) {
                 foreach ($forwardedValues as $k => $v) {
@@ -2174,7 +2197,7 @@ class Request
         }
         $this->isForwardedValid = false;
 
-        throw new ConflictingHeadersException(sprintf('The request has both a trusted "%s" header and a trusted "%s" header, conflicting with each other. You should either configure your proxy to remove one of them, or configure your project to distrust the offending one.', self::$trustedHeaders[self::HEADER_FORWARDED], self::$trustedHeaders[$type]));
+        throw new ConflictingHeadersException(sprintf('The request has both a trusted "%s" header and a trusted "%s" header, conflicting with each other. You should either configure your proxy to remove one of them, or configure your project to distrust the offending one.', $trustedHeaders[self::HEADER_FORWARDED], $trustedHeaders[$type]));
     }
 
     private function normalizeAndFilterClientIps(array $clientIps, $ip)
@@ -2205,7 +2228,7 @@ class Request
                 continue;
             }
 
-            if (IpUtils::checkIp($clientIp, self::$trustedProxies)) {
+            if (IpUtils::checkIp($clientIp, self::$trustedProxies) || ('127.0.0.1' === $clientIp && null !== $this->getSubRequestTrustedHeaderSet())) {
                 unset($clientIps[$key]);
 
                 // Fallback to this when the client IP falls into the range of trusted proxies
