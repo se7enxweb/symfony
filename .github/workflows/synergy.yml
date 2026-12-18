@@ -1,0 +1,67 @@
+name: Synergy 8.3 components
+
+on:
+  push:
+    branches: ['8.3']
+  pull_request:
+    branches: ['8.3']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: synergy-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: composer validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+          tools: composer:v2
+      - name: The root package is se7enxweb/synergy and replaces se7enxweb/symfony and symfony/symfony
+        run: |
+          composer validate --no-check-all --no-check-publish --no-check-lock
+          test "$(jq -r .name composer.json)" = se7enxweb/synergy
+          test "$(jq -r '.replace["se7enxweb/symfony"]' composer.json)" = self.version
+          test "$(jq -r '.replace["symfony/symfony"]' composer.json)" != null
+
+  tests:
+    name: ${{ matrix.component }} (PHP ${{ matrix.php }})
+    needs: validate
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5', '8.6']
+        component:
+          - Component/HttpFoundation
+          - Component/HttpKernel
+          - Component/Routing
+          - Component/Yaml
+          - Component/DependencyInjection
+          - Component/Security/Http
+          - Component/Serializer
+          - Component/Validator
+    env:
+      SYMFONY_DEPRECATIONS_HELPER: disabled
+      COMPOSER_NO_AUDIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: intl, mbstring, pdo_sqlite, sqlite3, xml, dom, fileinfo, gd
+          ini-values: memory_limit=-1, error_reporting=-1, display_errors=On
+          coverage: none
+          tools: composer:v2
+
+      - name: Run the component tests
+        run: .github/synergy-component-tests.sh ${{ matrix.component }}
