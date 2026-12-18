@@ -523,7 +523,7 @@ class ErrorHandler
             self::$stackedErrors[] = [
                 $this->loggers[$type][0],
                 ($type & $level) ? $this->loggers[$type][1] : LogLevel::DEBUG,
-                $logMessage,
+                str_replace('{exception}', '{ exception }', $logMessage),
                 $errorAsException ? ['exception' => $errorAsException] : [],
             ];
         } else {
@@ -535,7 +535,8 @@ class ErrorHandler
             try {
                 $this->isRecursive = true;
                 $level = ($type & $level) ? $this->loggers[$type][1] : LogLevel::DEBUG;
-                $this->loggers[$type][0]->log($level, $logMessage, $errorAsException ? ['exception' => $errorAsException] : []);
+                // a "{exception}" in the message of the error must not expand to the context below
+                $this->loggers[$type][0]->log($level, str_replace('{exception}', '{ exception }', $logMessage), $errorAsException ? ['exception' => $errorAsException] : []);
             } finally {
                 $this->isRecursive = false;
 
@@ -587,7 +588,8 @@ class ErrorHandler
         }
         if ($this->loggedErrors & $type) {
             try {
-                $this->loggers[$type][0]->log($this->loggers[$type][1], $message, ['exception' => $exception]);
+                // a "{exception}" in the message of the exception must not expand to the context below
+                $this->loggers[$type][0]->log($this->loggers[$type][1], str_replace('{exception}', '{ exception }', $message), ['exception' => $exception]);
             } catch (\Exception $handlerException) {
             } catch (\Throwable $handlerException) {
             }

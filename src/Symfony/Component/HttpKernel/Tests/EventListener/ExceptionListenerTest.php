@@ -21,6 +21,7 @@ use Symfony\Component\HttpKernel\EventListener\ExceptionListener;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\HttpKernel\KernelEvents;
 use Symfony\Component\HttpKernel\Log\DebugLoggerInterface;
+use Symfony\Component\HttpKernel\Log\Logger as DefaultLogger;
 use Symfony\Component\HttpKernel\Tests\Logger;
 
 /**
@@ -89,6 +90,30 @@ class ExceptionListenerTest extends TestCase
 
         $this->assertEquals(3, $logger->countErrors());
         $this->assertCount(3, $logger->getLogs('critical'));
+    }
+
+    public function testExceptionMessageIsNotInterpolated()
+    {
+        $output = fopen('php://memory', 'r+');
+        $kernel = $this->getMockBuilder(HttpKernelInterface::class)->getMock();
+        $kernel->expects($this->once())->method('handle')->willThrowException(new \RuntimeException('Invalid "{exception}" in the error page.'));
+        $event = new GetResponseForExceptionEvent($kernel, new Request(), HttpKernelInterface::MASTER_REQUEST, new \RuntimeException('Invalid "{exception}".'));
+
+        $l = new ExceptionListener('foo', new DefaultLogger('debug', $output));
+
+        try {
+            $l->onKernelException($event);
+            $this->fail('RuntimeException expected');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Invalid "{exception}" in the error page.', $e->getMessage());
+        }
+
+        rewind($output);
+        $logs = stream_get_contents($output);
+
+        $this->assertStringContainsString('Uncaught PHP Exception RuntimeException: "Invalid "{ exception }"." at ', $logs);
+        $this->assertStringContainsString('Exception thrown when handling an exception (RuntimeException: Invalid "{ exception }" in the error page. at ', $logs);
+        $this->assertStringNotContainsString('Stack trace:', $logs);
     }
 
     public function provider()
