@@ -2,7 +2,9 @@
 # Runs the PHPUnit suite of one component, bridge or bundle of this tree.
 # Every symfony/* package the suite needs comes from this checkout (path
 # repositories at <branch>.x-dev), never from Packagist, so the suite tests
-# the code of this branch. Failures listed in .github/known-failures/ are
+# the code of this branch. Like upstream, the tty, benchmark, intl-data,
+# integration and transient groups (services, terminals, network) are left out.
+# Failures listed in .github/known-failures/ are
 # reported but allowed; any other failure fails the job.
 # Usage: .github/synergy-component-tests.sh Component/HttpFoundation
 set -euo pipefail
@@ -55,7 +57,7 @@ export SYMFONY_DEPRECATIONS_HELPER=disabled
 
 junit="$work/junit-${component//\//-}.xml"
 status=0
-"$bridge_dir/vendor/bin/simple-phpunit" --colors=never --log-junit "$junit" || status=$?
+"$bridge_dir/vendor/bin/simple-phpunit" --colors=never --exclude-group tty,benchmark,intl-data,integration,transient --log-junit "$junit" || status=$?
 if [ "$status" -eq 0 ]; then
     exit 0
 fi
