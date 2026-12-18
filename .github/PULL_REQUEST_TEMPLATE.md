@@ -1,20 +1,13 @@
 | Q             | A
 | ------------- | ---
-| Branch?       | 5.x for features / 3.4, 4.4 or 5.1 for bug fixes <!-- see below -->
+| Branch?       | 3.4, 5.4 or the lowest maintained branch the change applies to
 | Bug fix?      | yes/no
-| New feature?  | yes/no <!-- please update src/**/CHANGELOG.md files -->
-| Deprecations? | yes/no <!-- please update UPGRADE-*.md and src/**/CHANGELOG.md files -->
-| Tickets       | Fix #... <!-- prefix each issue number with "Fix #", no need to create an issue if none exist, explain below instead -->
+| New feature?  | yes/no
+| Security fix? | yes/no <!-- report vulnerabilities privately to security@se7enx.com first -->
+| Tickets       | Fix #...
 | License       | MIT
-| Doc PR        | symfony/symfony-docs#... <!-- required for new features -->
-<!--
-Replace this notice by a short README for your feature/bugfix. This will help people
-understand your PR and can be used as a start for the documentation.
 
-Additionally (see https://symfony.com/releases):
- - Always add tests and ensure they pass.
- - Never break backward compatibility (see https://symfony.com/bc).
- - Bug fixes must be submitted against the lowest maintained branch where they apply
-   (lowest branches are regularly merged to upper ones so they get the fixes too.)
- - Features and deprecations must be submitted against branch 5.x.
+<!--
+Describe the change in a few lines. Every fix comes with a test. 7x Synergy is a drop-in replacement for Symfony:
+keep the Symfony\ namespaces and the public API unchanged.
 -->

@@ -1,76 +1,70 @@
-<p align="center"><a href="https://symfony.com" target="_blank">
-    <img src="https://symfony.com/logos/symfony_black_02.svg">
-</a></p>
+7x Synergy
+==========
 
-[Symfony][1] is a **PHP framework** for web and console applications and a set of reusable
-**PHP components**. Symfony is used by thousands of web applications (including
-BlaBlaCar.com and Spotify.com) and most of the [popular PHP projects][2] (including
-Drupal and Magento).
+**7x Synergy is the PHP Framework maintained by 7x to continue the tradition of excellence.**
+
+7x Synergy is the maintained continuation of the Symfony PHP framework by [7x](https://se7enx.com). It carries the
+Symfony 3.4 line forward with security fixes and support for current PHP versions, and it is the framework
+under Exponential and the Exponential Platform distributions.
+
+Drop-in: same code, same namespaces
+-----------------------------------
+
+7x Synergy is a drop-in replacement for Symfony 3.4. The PHP namespace is still `Symfony\`, the components,
+bundles, configuration and service names are the same, so no application code changes when you switch.
+
+The Composer package `se7enxweb/synergy` replaces every `symfony/*` component of this line at its own version, so
+anything that requires `symfony/http-kernel`, `symfony/console` and the rest is satisfied by Synergy.
 
 Installation
 ------------
 
-* [Install Symfony][4] with Composer (see [requirements details][3]).
-* Symfony follows the [semantic versioning][5] strictly, publishes "Long Term
-  Support" (LTS) versions and has a [release process][6] that is predictable and
-  business-friendly.
+```bash
+composer require se7enxweb/synergy:"~3.4.61"
+```
 
-Documentation
--------------
+Requirements: PHP 5.5.9 or newer; the 3.4 line is tested on PHP 8.0 to 8.4.
 
-* Read the [Getting Started guide][7] if you are new to Symfony.
-* Try the [Symfony Demo application][23] to learn Symfony in practice.
-* Master Symfony with the [Guides and Tutorials][8], the [Components docs][9]
-  and the [Best Practices][10] reference.
+Coming from `se7enxweb/symfony`
+-------------------------------
 
-Community
----------
+This repository was published as `se7enxweb/symfony` before it was named 7x Synergy. Nothing breaks:
 
-* [Join the Symfony Community][11] and meet other members at the [Symfony events][12].
-* [Get Symfony support][13] on Stack Overflow, Slack, IRC, etc.
-* Follow us on [GitHub][14], [Twitter][15] and [Facebook][16].
-* Read our [Code of Conduct][24] and meet the [CARE Team][25].
+* `se7enxweb/synergy` declares that it replaces `se7enxweb/symfony` at the same version, so a project that still
+  requires `se7enxweb/symfony` keeps installing and updating, and a project that requires both resolves to Synergy.
+* Every version released as `se7enxweb/symfony` stays on Packagist under that name. Releases from 3.4.61 on are
+  published as `se7enxweb/synergy`.
+* `https://github.com/se7enxweb/symfony` redirects to this repository.
+
+To switch, replace `se7enxweb/symfony` with `se7enxweb/synergy` in your `composer.json` and run
+`composer update se7enxweb/synergy se7enxweb/symfony`.
+
+Maintained branches
+-------------------
+
+| Branch | Line | Status |
+| ------ | ---- | ------ |
+| `3.4`  | Synergy 3.4 (Symfony 3.4 API) | maintained by 7x, security fixes backported |
+| `5.4`  | Synergy 5.4 (Symfony 5.4 API) | maintained by 7x |
+| `6.4`, `7.4`, `8.0`, `8.1`, `8.2`, `8.3` | Symfony lines kept in step with upstream | synced from upstream Symfony |
+
+Security
+--------
+
+Please report security issues privately to security@se7enx.com, not in the public issue tracker. See
+[SECURITY.md](.github/SECURITY.md).
 
 Contributing
 ------------
 
-Symfony is an Open Source, community-driven project with thousands of
-[contributors][19]. Join them [contributing code][17] or [contributing documentation][18].
+Pull requests are welcome on this repository. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Security Issues
----------------
+Credits and license
+-------------------
 
-If you discover a security vulnerability within Symfony, please follow our
-[disclosure procedure][20].
+7x Synergy is based on [Symfony](https://symfony.com), created by Fabien Potencier and developed by the
+[Symfony contributors](https://symfony.com/contributors), with development sponsored by SensioLabs. All of their
+work keeps its credit and its license. Symfony is a trademark of Symfony SAS; 7x Synergy is an independent fork and
+is not endorsed by Symfony SAS.
 
-About Us
---------
-
-Symfony development is sponsored by [SensioLabs][21], led by the
-[Symfony Core Team][22] and supported by [Symfony contributors][19].
-
-[1]: https://symfony.com
-[2]: https://symfony.com/projects
-[3]: https://symfony.com/doc/current/reference/requirements.html
-[4]: https://symfony.com/doc/current/setup.html
-[5]: http://semver.org
-[6]: https://symfony.com/doc/current/contributing/community/releases.html
-[7]: https://symfony.com/doc/current/page_creation.html
-[8]: https://symfony.com/doc/current/index.html
-[9]: https://symfony.com/doc/current/components/index.html
-[10]: https://symfony.com/doc/current/best_practices/index.html
-[11]: https://symfony.com/community
-[12]: https://symfony.com/events/
-[13]: https://symfony.com/support
-[14]: https://github.com/symfony
-[15]: https://twitter.com/symfony
-[16]: https://www.facebook.com/SymfonyFramework/
-[17]: https://symfony.com/doc/current/contributing/code/index.html
-[18]: https://symfony.com/doc/current/contributing/documentation/index.html
-[19]: https://symfony.com/contributors
-[20]: https://symfony.com/security
-[21]: https://sensiolabs.com
-[22]: https://symfony.com/doc/current/contributing/code/core_team.html
-[23]: https://github.com/symfony/symfony-demo
-[24]: https://symfony.com/coc
-[25]: https://symfony.com/doc/current/contributing/code_of_conduct/care_team.html
+7x Synergy is released under the MIT license, the same as Symfony. See [LICENSE](LICENSE).

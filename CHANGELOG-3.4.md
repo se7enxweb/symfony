@@ -4,8 +4,16 @@ CHANGELOG for 3.4.x
 This changelog references the relevant changes (bug and security fixes) done
 in 3.4 minor versions.
 
-To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
-To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v3.4.0...v3.4.1
+To get the diff for a specific change, go to https://github.com/se7enxweb/synergy/commit/XXX where XXX is the change hash
+To get the diff between two versions, go to https://github.com/se7enxweb/synergy/compare/v3.4.0...v3.4.1
+
+* 3.4.61 (se7enxweb/synergy)
+
+ The fork is now named 7x Synergy, the PHP Framework maintained by 7x to continue the tradition of excellence.
+ The Composer package is se7enxweb/synergy. It replaces se7enxweb/symfony at the same version, so projects that
+ still require se7enxweb/symfony keep installing and updating; every version released as se7enxweb/symfony stays
+ available under that name. The code and the Symfony\ namespaces are unchanged; there are no code changes in
+ this release.
 
 * 3.4.60 (se7enxweb/symfony)
 
