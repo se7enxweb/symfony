@@ -1,48 +1,39 @@
-README
-======
+7x Synergy 3.0 (archived)
+==========================
 
-What is Symfony?
------------------
+**7x Synergy is the PHP Framework maintained by 7x to continue the tradition of excellence.**
 
-Symfony is a PHP full-stack web framework. It is written with speed and
-flexibility in mind. It allows developers to build better and easy to maintain
-websites with PHP.
+This is the **3.0** branch: the Symfony 3.0 line as it was when it ended. It is **archived**: it is kept
+for history and receives no changes, no security fixes and no releases. Use a maintained line instead.
 
-Symfony can be used to develop all kind of websites, from your personal blog
-to high traffic ones like Dailymotion or Yahoo! Answers.
+7x Synergy is a drop-in for `symfony/symfony`: the PHP namespace is `Symfony\` and the Composer package
+`se7enxweb/synergy` replaces `symfony/symfony`, every `symfony/*` component and the earlier name
+`se7enxweb/symfony`.
 
-Installation
-------------
+Maintained lines
+----------------
 
-The best way to install Symfony is to use the [official Symfony Installer][7].
-It allows you to start a new project based on the version you want.
+| Line | Branch | PHP | Install |
+| ---- | ------ | --- | ------- |
+| Synergy 8.3 | `8.3` | 8.4 to 8.6 | `composer require se7enxweb/synergy:8.3.*` |
+| Synergy 8.2 | `8.2` | 8.4 to 8.6 | `composer require se7enxweb/synergy:8.2.*` |
+| Synergy 8.1 | `8.1` | 8.4 to 8.6 | `composer require se7enxweb/synergy:8.1.*` |
+| Synergy 8.0 | `8.0` | 8.4 to 8.6 | `composer require se7enxweb/synergy:8.0.*` |
+| Synergy 7.4 LTS | `7.4` | 8.2 to 8.6 | `composer require se7enxweb/synergy:7.4.*` |
+| Synergy 6.4 LTS | `6.4` | 8.1 to 8.6 | `composer require se7enxweb/synergy:6.4.*` |
+| Synergy 5.4 LTS | `5.4` | 7.2.5 to 8.6 | `composer require se7enxweb/synergy:5.4.*` |
+| Synergy 3.4 LTS | `3.4` | 5.5.9 and newer (CI: 8.0 to 8.4) | `composer require se7enxweb/synergy:~3.4.61` |
 
-Documentation
--------------
+Security fixes are backported to every maintained line with their tests and released as the next version of that
+line. Report a vulnerability privately to security@se7enx.com.
 
-The "[Quick Tour][1]" tutorial gives you a first feeling of the framework. If,
-like us, you think that Symfony can help speed up your development and take
-the quality of your work to the next level, read the official
-[Symfony documentation][2].
+Synergy and Symfony
+-------------------
 
-Contributing
-------------
+Synergy is a fork of [Symfony](https://symfony.com), created by Fabien Potencier and developed by the
+[Symfony contributors](https://symfony.com/contributors). All of their work keeps its credit and its license.
+Symfony is a trademark of Symfony SAS; 7x Synergy is an independent project and is not endorsed by Symfony SAS.
+Released under the MIT license; see [LICENSE](LICENSE).
 
-Symfony is an open source, community-driven project. If you'd like to contribute,
-please read the [Contributing Code][3] part of the documentation. If you're submitting
-a pull request, please follow the guidelines in the [Submitting a Patch][4] section
-and use [Pull Request Template][5].
-
-Running Symfony Tests
-----------------------
-
-Information on how to run the Symfony test suite can be found in the
-[Running Symfony Tests][6] section.
-
-[1]: https://symfony.com/get_started
-[2]: https://symfony.com/doc/current/
-[3]: https://symfony.com/doc/current/contributing/code/index.html
-[4]: https://symfony.com/doc/current/contributing/code/patches.html#check-list
-[5]: https://symfony.com/doc/current/contributing/code/patches.html#make-a-pull-request
-[6]: https://symfony.com/doc/master/contributing/code/tests.html
-[7]: https://symfony.com/doc/current/book/installation.html#installing-the-symfony-installer
+* Exponential and 7x documentation: https://doc.exponential.earth
+* Support and services from 7x: https://se7enx.com
