@@ -146,6 +146,48 @@ class SecurityExtensionTest extends TestCase
         $this->assertSame(['stateless_firewall'], $definition->getArgument(2));
     }
 
+    public function testGuardHandlerIsPassedTheUserCheckersOfTheFirewalls()
+    {
+        $container = $this->getRawContainer();
+        $container->register('app.user_checker', 'Symfony\Component\Security\Core\User\UserChecker');
+
+        $container->loadFromExtension('security', [
+            'providers' => [
+                'default' => ['id' => 'foo'],
+            ],
+
+            'firewalls' => [
+                'no_security' => [
+                    'pattern' => '^/public',
+                    'security' => false,
+                ],
+                'some_firewall' => [
+                    'pattern' => '^/admin',
+                    'http_basic' => null,
+                    'logout_on_user_change' => true,
+                    'user_checker' => 'app.user_checker',
+                ],
+                'stateless_firewall' => [
+                    'pattern' => '/.*',
+                    'stateless' => true,
+                    'http_basic' => null,
+                    'logout_on_user_change' => true,
+                ],
+            ],
+        ]);
+
+        $container->compile();
+
+        $locator = $container->getDefinition('security.authentication.guard_handler')->getArgument(3);
+        $userCheckers = $container->getDefinition((string) $locator)->getArgument(0);
+
+        $this->assertSame(['some_firewall', 'stateless_firewall'], array_keys($userCheckers));
+        $this->assertSame('security.user_checker.some_firewall', (string) $userCheckers['some_firewall']->getValues()[0]);
+        $this->assertSame('app.user_checker', (string) $container->getAlias('security.user_checker.some_firewall'));
+        $this->assertSame('security.user_checker.stateless_firewall', (string) $userCheckers['stateless_firewall']->getValues()[0]);
+        $this->assertSame('security.user_checker', (string) $container->getAlias('security.user_checker.stateless_firewall'));
+    }
+
     /**
      * @group legacy
      * @expectedDeprecation Not setting "logout_on_user_change" to true on firewall "some_firewall" is deprecated as of 3.4, it will always be true in 4.0.

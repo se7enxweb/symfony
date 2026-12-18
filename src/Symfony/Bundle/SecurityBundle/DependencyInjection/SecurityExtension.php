@@ -48,6 +48,7 @@ class SecurityExtension extends Extension
     private $expressionLanguage;
     private $logoutOnUserChangeByContextKey = [];
     private $statelessFirewallKeys = [];
+    private $userCheckerRefs = [];
 
     public function __construct()
     {
@@ -127,7 +128,8 @@ class SecurityExtension extends Extension
         $this->createRoleHierarchy($config, $container);
 
         $container->getDefinition('security.authentication.guard_handler')
-            ->replaceArgument(2, $this->statelessFirewallKeys);
+            ->replaceArgument(2, $this->statelessFirewallKeys)
+            ->replaceArgument(3, ServiceLocatorTagPass::register($container, $this->userCheckerRefs));
 
         if ($config['encoders']) {
             $this->createEncoders($config['encoders'], $container);
@@ -486,6 +488,7 @@ class SecurityExtension extends Extension
         $config->replaceArgument(9, isset($firewall['access_denied_url']) ? $firewall['access_denied_url'] : null);
 
         $container->setAlias('security.user_checker.'.$id, new Alias($firewall['user_checker'], false));
+        $this->userCheckerRefs[$id] = new Reference('security.user_checker.'.$id);
 
         foreach ($this->factories as $position) {
             foreach ($position as $factory) {
