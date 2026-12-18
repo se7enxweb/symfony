@@ -1,0 +1,52 @@
+name: Security components
+
+on:
+  push:
+    branches: ['3.4', 'ci-*', 'security-*']
+  pull_request:
+    branches: ['3.4']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.component }} (PHP ${{ matrix.php }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.0', '8.1', '8.2', '8.3', '8.4']
+        component:
+          - Component/HttpFoundation
+          - Component/HttpKernel
+          - Component/Routing
+          - Component/Serializer
+          - Component/Validator
+          - Component/Form
+          - Component/Yaml
+          - Component/Config
+          - Component/DomCrawler
+          - Component/Security
+          - Component/Debug
+          - Bundle/SecurityBundle
+          - Bundle/FrameworkBundle
+          - Bridge/Doctrine
+          - Bridge/Monolog
+    env:
+      SYMFONY_DEPRECATIONS_HELPER: disabled
+      COMPOSER_NO_AUDIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: intl, mbstring, pdo_sqlite, sqlite3, xml, dom, fileinfo, gd
+          ini-values: memory_limit=-1, error_reporting=-1, display_errors=On
+          coverage: none
+          tools: composer:v2
+
+      - name: Run the component tests
+        run: .github/component-tests.sh ${{ matrix.component }}
