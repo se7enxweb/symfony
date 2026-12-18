@@ -42,7 +42,7 @@ Maintained lines
 | Synergy 8.0 | `8.0` | 8.4 to 8.6 | maintained, follows Symfony 8.0 |
 | Synergy 7.4 LTS | `7.4` | 8.2 to 8.6 | maintained, follows Symfony 7.4 |
 | Synergy 6.4 LTS | `6.4` | 8.1 to 8.6 | maintained, follows Symfony 6.4 |
-| Synergy 5.4 LTS | `5.4` | 7.2.5 to 8.6 | maintained by 7x, security fixes backported |
+| Synergy 5.4 LTS | `5.4` | 7.2.5 to 8.5 | maintained by 7x, security fixes backported |
 | Synergy 3.4 LTS | `3.4` | 5.5.9 and newer (CI: 8.0 to 8.4) | maintained by 7x, security fixes backported; under Exponential 6 and the Exponential Platform 2.5 |
 
 The other branches of this repository (2.0 to 2.8, 3.0 to 3.3, 4.x, 5.0 to 5.3, 6.0 to 6.3, 7.0 to 7.3) are

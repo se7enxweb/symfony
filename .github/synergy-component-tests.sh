@@ -22,7 +22,10 @@ branch="$major.$minor"
 # Composer guesses <branch>.x-dev for every path package from the branch name.
 git -C "$root" checkout -q -B "$branch"
 
-if [ "$major" -ge 7 ]; then phpunit_version="${SYMFONY_PHPUNIT_VERSION:-11.5}"; else phpunit_version="${SYMFONY_PHPUNIT_VERSION:-9.6}"; fi
+# The PHPUnit version this branch's own ./phpunit wrapper picks on current PHP.
+versions="$(grep -o 'SYMFONY_PHPUNIT_VERSION=[0-9.]*' "$root/phpunit" | cut -d= -f2)"
+if [ "$major" -ge 7 ]; then picked="$(echo "$versions" | head -1)"; else picked="$(echo "$versions" | tail -1)"; fi
+phpunit_version="${SYMFONY_PHPUNIT_VERSION:-${picked:-9.6}}"
 
 mkdir -p "$work"
 if [ ! -x "$bridge_dir/vendor/bin/simple-phpunit" ]; then
@@ -39,6 +42,11 @@ for pattern in 'src/Symfony/Component/*' 'src/Symfony/Bridge/*' 'src/Symfony/Bun
     i=$((i + 1))
     composer config "repositories.local$i" "{\"type\": \"path\", \"url\": \"$root/$pattern\", \"options\": {\"symlink\": true}}"
 done
+# Functional tests of several components start helper processes through symfony/process,
+# which the root package provides in a full checkout.
+if [ "$component" != Component/Process ] && ! jq -e '."require-dev"["symfony/process"] // .require["symfony/process"]' composer.json >/dev/null; then
+    composer require --dev --no-update "symfony/process:$branch.x-dev"
+fi
 COMPOSER_ROOT_VERSION="$branch.x-dev" composer update --no-interaction --no-progress --prefer-dist
 
 export SYMFONY_PHPUNIT_VERSION="$phpunit_version"
