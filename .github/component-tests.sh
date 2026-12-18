@@ -28,7 +28,7 @@ cd "$dir"
 jq --argjson local "$local_packages" '
     def pin: with_entries(if (.key as $k | $local | index($k)) then .value = "3.4.x-dev" else . end);
     (.require |= pin)
-    | (if has("require-dev") then ."require-dev" |= (pin | del(."phpdocumentor/reflection-docblock")) else . end)
+    | (if has("require-dev") then ."require-dev" |= (pin | if has("phpdocumentor/reflection-docblock") then ."phpdocumentor/reflection-docblock" = "^5.2" else . end) else . end)
 ' composer.json > "$work/composer.json.tmp"
 cat "$work/composer.json.tmp" > composer.json
 
