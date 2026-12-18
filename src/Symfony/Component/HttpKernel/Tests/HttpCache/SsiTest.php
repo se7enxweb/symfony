@@ -109,6 +109,41 @@ class SsiTest extends TestCase
         $this->assertEquals("foo <?php echo \$this->surrogate->handle(\$this, 'foo\\'', '', false) ?>"."\n", $response->getContent());
     }
 
+    public function testProcessIgnoresTagsInCdataSections()
+    {
+        $ssi = new Ssi();
+        $include = function ($virtual) {
+            return '<?php echo $this->surrogate->handle($this, '.var_export($virtual, true).', \'\', false) ?>'."\n";
+        };
+
+        $request = Request::create('/');
+        $cdata = '<![CDATA[<!--#include virtual="/a" -->]]>';
+        $response = new Response('<r>'.$cdata.'<!--#include virtual="..." -->'.$cdata.'</r><![CDATA[ <!--#include virtual="..." -->', 200, ['Content-Type' => 'text/xml']);
+        $ssi->process($request, $response);
+        $this->assertSame('<r>'.$cdata.$include('...').$cdata.'</r><![CDATA[ <!--#include virtual="..." -->', $response->getContent());
+
+        $response = new Response($cdata.'<!--#include virtual="..." -->', 200, ['Content-Type' => 'text/html']);
+        $ssi->process($request, $response);
+        $this->assertSame($cdata.$include('...'), $response->getContent());
+
+        $response = new Response('<![CDATA[<?php <script>]]>', 200, ['Content-Type' => 'text/xml']);
+        $ssi->process($request, $response);
+        $this->assertSame('<![CDATA[<?php echo "<?"; ?>php <?php echo "<s"; ?>cript>]]>', $response->getContent());
+    }
+
+    public function testProcessDoesNotIgnoreTagsInComments()
+    {
+        $ssi = new Ssi();
+        $include = function ($virtual) {
+            return '<?php echo $this->surrogate->handle($this, '.var_export($virtual, true).', \'\', false) ?>'."\n";
+        };
+
+        $request = Request::create('/');
+        $response = new Response('<!-- <!--#include virtual="..." --> --><!-- <!--#include virtual="/a" -->');
+        $ssi->process($request, $response);
+        $this->assertSame('<!-- '.$include('...').' --><!-- '.$include('/a'), $response->getContent());
+    }
+
     public function testProcessEscapesPhpTags()
     {
         $ssi = new Ssi();
