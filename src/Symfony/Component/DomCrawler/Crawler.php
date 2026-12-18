@@ -256,7 +256,7 @@ class Crawler implements \Countable, \IteratorAggregate
 
         $dom = new \DOMDocument('1.0', $charset);
 
-        if ('' !== trim($content)) {
+        if ('' !== trim($content) && !(\LIBXML_VERSION < 21200 && self::hasMarkupDeclarations($content))) {
             @$dom->loadXML($content, $options);
         }
 
@@ -1164,5 +1164,78 @@ class Crawler implements \Countable, \IteratorAggregate
         $crawler->namespaces = $this->namespaces;
 
         return $crawler;
+    }
+
+    /**
+     * Before libxml 2.11 for entities and 2.12 for attribute defaults, the declarations of an internal subset make the
+     * cost of parsing a document and of reading its values grow much faster than the document itself. They are looked
+     * for in the text that libxml decodes, and a document whose encoding is ambiguous or can't be decoded is refused.
+     *
+     * @param string $content
+     *
+     * @return bool
+     */
+    private static function hasMarkupDeclarations($content)
+    {
+        if (0 === strpos($content, "\x4C\x6F\xA7\x94")) {
+            return true; // EBCDIC
+        }
+
+        // in UTF-16 and UTF-32, ASCII characters become single bytes once NUL bytes are removed, and some decoders skip byte order marks anywhere
+        $texts = false !== strpos($content, "\0") ? [str_replace(["\0", "\xFE", "\xFF"], '', $content)] : [];
+        $encoding = null;
+
+        if (0 === strpos($content, "\xEF\xBB\xBF")) {
+            $content = (string) substr($content, 3);
+        } elseif (0 === strpos($content, "\xFE\xFF") || 0 === strpos($content, "\xFF\xFE")) {
+            $encoding = "\xFE" === $content[0] ? 'UTF-16BE' : 'UTF-16LE';
+            $content = (string) substr($content, 2);
+        } else {
+            $encodings = ["\0<\0?" => 'UTF-16BE', "<\0?\0" => 'UTF-16LE', "\0\0\0<" => 'UTF-32BE', "<\0\0\0" => 'UTF-32LE'];
+            $prefix = (string) substr($content, 0, 4);
+            $encoding = isset($encodings[$prefix]) ? $encodings[$prefix] : null;
+        }
+
+        if (null !== $encoding && null === $content = self::decodeContent($content, $encoding)) {
+            return true;
+        }
+
+        $texts[] = $content;
+        $declaration = preg_match('/^<\?xml[^>]*+/', $content, $m) ? $m[0] : '';
+        preg_match_all('/encoding\s*=\s*["\']([a-z][\w.-]*+)/i', $declaration, $names);
+
+        foreach ($names[1] as $name) {
+            if (null !== $encoding) {
+                // depending on its version, libxml ignores another declared encoding or switches to it anywhere
+                if (!\in_array(strtoupper($name), ['UTF-8', substr($encoding, 0, 6), $encoding], true)) {
+                    return true;
+                }
+            } elseif (!preg_match('/^utf-?8$/i', $name)) {
+                // libxml may decode what follows with the declared encoding, which must then read the declaration as is
+                if (null === ($text = self::decodeContent($content, $name)) || 0 !== strpos($text, $declaration)) {
+                    return true;
+                }
+                $texts[] = $text;
+            }
+        }
+
+        foreach ($texts as $text) {
+            if (false !== strpos($text, '<!DOCTYPE') && (false !== strpos($text, '<!ENTITY') || false !== strpos($text, '<!ATTLIST'))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param string $content
+     * @param string $encoding
+     *
+     * @return string|null
+     */
+    private static function decodeContent($content, $encoding)
+    {
+        return \function_exists('iconv') && false !== ($content = @iconv($encoding, 'UTF-8', $content)) ? $content : null;
     }
 }
