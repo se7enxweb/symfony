@@ -1,9 +1,9 @@
 {
-    "name": "symfony/symfony",
+    "name": "se7enxweb/synergy",
     "type": "library",
-    "description": "The Symfony PHP framework",
-    "keywords": ["framework", "dev"],
-    "homepage": "https://symfony.com",
+    "description": "7x Synergy: the PHP framework maintained by 7x to continue the tradition of excellence. Drop-in for Symfony, same Symfony\\ namespaces.",
+    "keywords": ["framework", "dev", "synergy", "7x"],
+    "homepage": "https://github.com/se7enxweb/synergy",
     "license": "MIT",
     "authors": [
         {
@@ -13,6 +13,10 @@
         {
             "name": "Symfony Community",
             "homepage": "https://symfony.com/contributors"
+        },
+        {
+            "name": "7x",
+            "homepage": "https://se7enx.com"
         }
     ],
     "provide": {
@@ -58,6 +62,8 @@
         "symfony/polyfill-php85": "^1.32"
     },
     "replace": {
+        "se7enxweb/symfony": "self.version",
+        "symfony/symfony": "self.version",
         "symfony/asset": "self.version",
         "symfony/asset-mapper": "self.version",
         "symfony/browser-kit": "self.version",
