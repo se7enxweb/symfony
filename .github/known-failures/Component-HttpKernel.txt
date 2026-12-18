@@ -1,0 +1,9 @@
+# Tests of the 3.4 branch (331d9e9) that fail on PHP 8.0 to 8.4 before any change of this file's branch.
+# They predate PHP 8 support. Remove a line once its test passes.
+Symfony\Component\HttpKernel\Tests\ClientTest::testUploadedFileWhenSizeExceedsUploadMaxFileSize
+Symfony\Component\HttpKernel\Tests\DataCollector\LoggerDataCollectorTest::testCollect
+Symfony\Component\HttpKernel\Tests\DataCollector\RequestDataCollectorTest::testControllerInspection
+Symfony\Component\HttpKernel\Tests\HttpCache\HttpCacheTest::testEsiCacheForceValidation
+Symfony\Component\HttpKernel\Tests\HttpCache\HttpCacheTest::testEsiCacheSendsTheLowestTtl
+Symfony\Component\HttpKernel\Tests\HttpCache\HttpCacheTest::testEsiRecalculateContentLengthHeader
+Symfony\Component\HttpKernel\Tests\HttpCache\HttpCacheTest::testEsiRecalculateContentLengthHeaderForHeadRequest

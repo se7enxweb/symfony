@@ -28,7 +28,10 @@ jobs:
           - Component/Yaml
           - Component/Config
           - Component/DomCrawler
-          - Component/Security
+          - Component/Security/Core
+          - Component/Security/Http
+          - Component/Security/Guard
+          - Component/Security/Csrf
           - Component/Debug
           - Bundle/SecurityBundle
           - Bundle/FrameworkBundle

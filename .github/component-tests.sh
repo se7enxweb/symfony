@@ -22,7 +22,7 @@ if [ ! -x "$bridge_dir/vendor/bin/simple-phpunit" ]; then
     composer --working-dir="$bridge_dir" require --no-interaction --no-progress symfony/phpunit-bridge:^5.4
 fi
 
-local_packages="$(jq -R -s 'split("\n") | map(select(length > 0))' < <(jq -r .name "$root"/src/Symfony/*/*/composer.json))"
+local_packages="$(jq -R -s 'split("\n") | map(select(length > 0))' < <(jq -r .name "$root"/src/Symfony/*/*/composer.json "$root"/src/Symfony/Component/Security/*/composer.json))"
 
 cd "$dir"
 jq --argjson local "$local_packages" '
@@ -32,10 +32,23 @@ jq --argjson local "$local_packages" '
 ' composer.json > "$work/composer.json.tmp"
 cat "$work/composer.json.tmp" > composer.json
 
+tests=()
+case "$component" in
+    Bridge/Doctrine)
+        # doctrine/common ~2.4 caps doctrine/orm at versions that do not run on
+        # PHP 8, so only the remember-me token provider, which needs DBAL alone,
+        # is tested here.
+        jq '(."require-dev" |= (del(."doctrine/orm", ."doctrine/data-fixtures") | ."doctrine/dbal" = "^2.13.1"))' composer.json > "$work/composer.json.tmp"
+        cat "$work/composer.json.tmp" > composer.json
+        tests=(Tests/Security/RememberMe)
+        ;;
+esac
+
 composer config minimum-stability dev
 composer config prefer-stable true
 composer config audit.block-insecure false || true
-composer config repositories.local '{"type": "path", "url": "../../*/*", "options": {"symlink": true}}'
+composer config repositories.security "{\"type\": \"path\", \"url\": \"$root/src/Symfony/Component/Security/*\", \"options\": {\"symlink\": true}}"
+composer config repositories.local "{\"type\": \"path\", \"url\": \"$root/src/Symfony/*/*\", \"options\": {\"symlink\": true}}"
 COMPOSER_ROOT_VERSION=3.4.x-dev composer update --no-interaction --no-progress --prefer-dist
 
 export SYMFONY_PHPUNIT_VERSION="${SYMFONY_PHPUNIT_VERSION:-9.6}"
@@ -45,7 +58,7 @@ export SYMFONY_DEPRECATIONS_HELPER=disabled
 
 junit="$work/junit.xml"
 status=0
-"$bridge_dir/vendor/bin/simple-phpunit" --colors=never --log-junit "$junit" || status=$?
+"$bridge_dir/vendor/bin/simple-phpunit" --colors=never --log-junit "$junit" "${tests[@]}" || status=$?
 if [ "$status" -ne 0 ] && [ ! -s "$junit" ]; then
     echo "PHPUnit exited with $status and wrote no report." >&2
     exit "$status"
