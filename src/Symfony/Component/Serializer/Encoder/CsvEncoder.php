@@ -12,6 +12,7 @@
 namespace Symfony\Component\Serializer\Encoder;
 
 use Symfony\Component\Serializer\Exception\InvalidArgumentException;
+use Symfony\Component\Serializer\Exception\NotEncodableValueException;
 
 /**
  * Encodes CSV data.
@@ -27,6 +28,13 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
     const ESCAPE_CHAR_KEY = 'csv_escape_char';
     const KEY_SEPARATOR_KEY = 'csv_key_separator';
     const HEADERS_KEY = 'csv_headers';
+
+    // PHP frees nested arrays recursively, so a deep enough header can overflow the C stack
+    const MAX_HEADER_DEPTH = 512;
+
+    // Each row walks the levels of its headers again and creates their arrays, so both are bounded by the size of the data
+    const MAX_LEVELS_PER_BYTE = 16;
+    const MAX_ARRAYS_PER_BYTE = 4;
 
     private $delimiter;
     private $enclosure;
@@ -121,6 +129,8 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
         $nbHeaders = 0;
         $headerCount = [];
         $result = [];
+        $levelBudget = self::MAX_LEVELS_PER_BYTE * \strlen($data);
+        $arrayBudget = self::MAX_ARRAYS_PER_BYTE * \strlen($data);
 
         list($delimiter, $enclosure, $escapeChar, $keySeparator) = $this->getCsvOptions($context);
 
@@ -131,7 +141,10 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
                 $nbHeaders = $nbCols;
 
                 foreach ($cols as $col) {
-                    $header = explode($keySeparator, $col);
+                    $header = explode($keySeparator, $col, self::MAX_HEADER_DEPTH + 1);
+                    if (\count($header) > self::MAX_HEADER_DEPTH) {
+                        throw new NotEncodableValueException(sprintf('CSV headers cannot be nested more than %d levels deep.', self::MAX_HEADER_DEPTH));
+                    }
                     $headers[] = $header;
                     $headerCount[] = \count($header);
                 }
@@ -142,6 +155,10 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
             $item = [];
             for ($i = 0; ($i < $nbCols) && ($i < $nbHeaders); ++$i) {
                 $depth = $headerCount[$i];
+                if (0 > $levelBudget -= $depth) {
+                    throw new NotEncodableValueException('CSV headers are nested too deeply for the size of the data.');
+                }
+
                 $arr = &$item;
                 for ($j = 0; $j < $depth; ++$j) {
                     // Handle nested arrays
@@ -152,6 +169,10 @@ class CsvEncoder implements EncoderInterface, DecoderInterface
                     }
 
                     if (!isset($arr[$headers[$i][$j]])) {
+                        if (0 > --$arrayBudget) {
+                            throw new NotEncodableValueException('CSV headers are nested too deeply for the size of the data.');
+                        }
+
                         $arr[$headers[$i][$j]] = [];
                     }
 
