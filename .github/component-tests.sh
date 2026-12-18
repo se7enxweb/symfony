@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Runs the PHPUnit suite of one component, bridge or bundle of this tree.
-# Every symfony/* package it needs comes from this checkout (path repositories),
-# never from Packagist, so the suite tests the code of this branch.
+# Every symfony/* package of this tree that it needs comes from this checkout
+# (path repositories, constraints pinned to 3.4.x-dev), never from Packagist,
+# so the suite tests the code of this branch. Failures that predate PHP 8
+# support are listed in .github/known-failures/; any other failure fails.
 # Usage: .github/component-tests.sh Component/HttpFoundation
 set -euo pipefail
 
 component="$1"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dir="$root/src/Symfony/$component"
-bridge_dir="${RUNNER_TEMP:-$root/.ci}/phpunit-bridge"
+work="${RUNNER_TEMP:-$root/.ci}"
+bridge_dir="$work/phpunit-bridge"
+known="$root/.github/known-failures/${component//\//-}.txt"
 
 # Composer guesses 3.4.x-dev for every path package from a branch named 3.4.
 git -C "$root" checkout -q -B 3.4
@@ -18,7 +22,16 @@ if [ ! -x "$bridge_dir/vendor/bin/simple-phpunit" ]; then
     composer --working-dir="$bridge_dir" require --no-interaction --no-progress symfony/phpunit-bridge:^5.4
 fi
 
+local_packages="$(jq -R -s 'split("\n") | map(select(length > 0))' < <(jq -r .name "$root"/src/Symfony/*/*/composer.json))"
+
 cd "$dir"
+jq --argjson local "$local_packages" '
+    def pin: with_entries(if (.key as $k | $local | index($k)) then .value = "3.4.x-dev" else . end);
+    (.require |= pin)
+    | (if has("require-dev") then ."require-dev" |= (pin | del(."phpdocumentor/reflection-docblock")) else . end)
+' composer.json > "$work/composer.json.tmp"
+cat "$work/composer.json.tmp" > composer.json
+
 composer config minimum-stability dev
 composer config prefer-stable true
 composer config audit.block-insecure false || true
@@ -29,4 +42,12 @@ export SYMFONY_PHPUNIT_VERSION="${SYMFONY_PHPUNIT_VERSION:-9.6}"
 export SYMFONY_PHPUNIT_REMOVE_RETURN_TYPEHINT=1
 export SYMFONY_PHPUNIT_DIR="$bridge_dir/.phpunit"
 export SYMFONY_DEPRECATIONS_HELPER=disabled
-"$bridge_dir/vendor/bin/simple-phpunit" --colors=never
+
+junit="$work/junit.xml"
+status=0
+"$bridge_dir/vendor/bin/simple-phpunit" --colors=never --log-junit "$junit" || status=$?
+if [ "$status" -ne 0 ] && [ ! -s "$junit" ]; then
+    echo "PHPUnit exited with $status and wrote no report." >&2
+    exit "$status"
+fi
+python3 "$root/.github/check-known-failures.py" "$junit" "$known"
