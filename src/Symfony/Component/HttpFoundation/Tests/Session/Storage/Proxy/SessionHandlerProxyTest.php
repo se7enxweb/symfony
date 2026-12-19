@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Session\Storage\Handler\StrictSessionHandler;
 use Symfony\Component\HttpFoundation\Session\Storage\NativeSessionStorage;
 use Symfony\Component\HttpFoundation\Session\Storage\Proxy\SessionHandlerProxy;
+use Symfony\Component\HttpFoundation\Tests\Fixtures\BareSessionHandler;
 
 /**
  * Tests for SessionHandlerProxy class.
@@ -39,7 +40,7 @@ class SessionHandlerProxyTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->mock = $this->createMock(\SessionHandlerInterface::class);
+        $this->mock = $this->createMock(BareSessionHandler::class);
         $this->proxy = new SessionHandlerProxy($this->mock);
     }
 
@@ -192,6 +193,6 @@ class SessionHandlerProxyTest extends TestCase
     }
 }
 
-abstract class TestSessionHandler implements \SessionHandlerInterface, \SessionUpdateTimestampHandlerInterface
+abstract class TestSessionHandler extends BareSessionHandler implements \SessionUpdateTimestampHandlerInterface
 {
 }

@@ -68,6 +68,19 @@ abstract class AbstractSessionHandler implements \SessionHandlerInterface, \Sess
     abstract protected function doDestroy(string $sessionId);
 
     /**
+     * @return string
+     */
+    #[\ReturnTypeWillChange]
+    public function create_sid()
+    {
+        if (false === $sessionId = session_create_id()) {
+            throw new \RuntimeException('Unable to create a session ID.');
+        }
+
+        return $sessionId;
+    }
+
+    /**
      * @return bool
      */
     #[\ReturnTypeWillChange]
