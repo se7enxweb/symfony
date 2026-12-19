@@ -7,6 +7,16 @@ in 8.1 minor versions.
 To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v8.1.0...v8.1.1
 
+## 8.1.17 (se7enxweb/synergy, 2026-12-19)
+
+### FrameworkBundle
+ * Register the Monolog bridge's DebugProcessor (debug.log_processor) only when monolog/monolog is installed:
+   Synergy ships the bridge without requiring Monolog, and a debug kernel without Monolog failed with
+   'Interface "Monolog\ResettableInterface" not found'
+
+### Synergy
+ * CI boots a debug kernel with FrameworkBundle on an installation without Monolog
+
 ## 8.1.16 (se7enxweb/synergy, 2026-12-19)
 
 The first 7x Synergy release of the 8.1 line: Symfony 8.1 up to upstream's 8.1.15 and the fixes on the 8.1 branch since,
