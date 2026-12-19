@@ -68,6 +68,38 @@ jobs:
       - name: Run the component tests
         run: .github/synergy-component-tests.sh ${{ matrix.component }}
 
+  debug-kernel-without-monolog:
+    name: Debug kernel boots without Monolog (PHP ${{ matrix.php }})
+    needs: validate
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.6']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          ini-values: error_reporting=-1, display_errors=On
+          coverage: none
+          tools: composer:v2
+      # An application that requires only se7enxweb/synergy, from this checkout; Monolog is not installed.
+      - name: Install an application that requires only se7enxweb/synergy
+        run: |
+          app="$RUNNER_TEMP/app"
+          mkdir -p "$app"
+          jq -n --arg root "$GITHUB_WORKSPACE" '{
+            name: "acme/app",
+            repositories: [{type: "path", url: $root, options: {symlink: true, versions: {"se7enxweb/synergy": "8.2.x-dev"}}}],
+            require: {"se7enxweb/synergy": "8.2.x-dev"},
+            "minimum-stability": "dev",
+            "prefer-stable": true
+          }' > "$app/composer.json"
+          composer --working-dir="$app" update --no-interaction --no-progress
+      - name: A debug kernel with FrameworkBundle boots and registers no Monolog debug processor
+        run: php .github/synergy-check-debug-kernel-without-monolog.php "$RUNNER_TEMP/app"
+
   synergy-install:
     name: Console boots with only se7enxweb/synergy installed (PHP ${{ matrix.php }})
     needs: validate
