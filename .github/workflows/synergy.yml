@@ -68,10 +68,21 @@ jobs:
           ini-values: error_reporting=-1, display_errors=On
           coverage: none
           tools: composer:v2
-      - name: Install Synergy as an application does, without the development requirements (Monolog is one)
-        run: composer update --no-dev --no-interaction --no-progress
+      # An application that requires only se7enxweb/synergy, from this checkout; Monolog is not installed.
+      - name: Install an application that requires only se7enxweb/synergy
+        run: |
+          app="$RUNNER_TEMP/app"
+          mkdir -p "$app"
+          jq -n --arg root "$GITHUB_WORKSPACE" '{
+            name: "acme/app",
+            repositories: [{type: "path", url: $root, options: {symlink: true, versions: {"se7enxweb/synergy": "5.4.x-dev"}}}],
+            require: {"se7enxweb/synergy": "5.4.x-dev"},
+            "minimum-stability": "dev",
+            "prefer-stable": true
+          }' > "$app/composer.json"
+          composer --working-dir="$app" update --no-interaction --no-progress
       - name: A debug kernel with FrameworkBundle boots and registers no Monolog debug processor
-        run: php .github/synergy-check-debug-kernel-without-monolog.php
+        run: php .github/synergy-check-debug-kernel-without-monolog.php "$RUNNER_TEMP/app"
 
   tests:
     name: ${{ matrix.component }} (PHP ${{ matrix.php }})
