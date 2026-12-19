@@ -23,7 +23,7 @@
                     <h1 class="logo"><?= $this->include('assets/images/symfony-logo.svg'); ?> Symfony Exception</h1>
 
                     <div class="help-link">
-                        <a href="https://symfony.com/doc/<?= preg_match('/^v?(\d+\.\d+)/', \Composer\InstalledVersions::getPrettyVersion('symfony/http-kernel') ?? \Composer\InstalledVersions::getPrettyVersion('symfony/symfony'), $m) ? $m[1] : 'current'; ?>/index.html">
+                        <a href="https://symfony.com/doc/<?= preg_match('/^v?(\d+\.\d+)/', \Composer\InstalledVersions::getPrettyVersion('symfony/http-kernel') ?? \Composer\InstalledVersions::getPrettyVersion('symfony/symfony') ?? (\Composer\InstalledVersions::isInstalled('se7enxweb/synergy') ? \Composer\InstalledVersions::getPrettyVersion('se7enxweb/synergy') : null) ?? '', $m) ? $m[1] : 'current'; ?>/index.html">
                             <span class="icon"><?= $this->include('assets/images/icon-book.svg'); ?></span>
                             <span class="hidden-xs-down">Symfony</span> Docs
                         </a>
