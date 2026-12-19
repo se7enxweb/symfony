@@ -7,6 +7,16 @@ in 8.0 minor versions.
 To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v8.0.0...v8.0.1
 
+* 8.0.17 (se7enxweb/synergy, 2026-12-19)
+
+ The first 7x Synergy release of the 8.0 line: Symfony 8.0 up to upstream's 8.0.16 and the fixes on the 8.0 branch since,
+ published as se7enxweb/synergy, with the same Symfony\ namespaces.
+
+ * se7enxweb/synergy replaces symfony/symfony, every symfony/* component, bridge and bundle
+   of the line and se7enxweb/symfony at self.version, now including symfony/html-sanitizer and symfony/psr-http-message-bridge
+ * league/uri, which HtmlSanitizer requires, moves from require-dev to require
+ * CI checks that every package the tree ships and autoloads is replaced at self.version
+
 * 8.0.16 (2026-07-29)
 
  * bug #65036 [HttpClient] Revert " Strip Proxy-Authorization on cross-authority redirects" (GrahamCampbell)
