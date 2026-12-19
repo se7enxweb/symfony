@@ -47,6 +47,11 @@ ALIASES = {
     'se7enxweb/symfony': '.',
     'symfony/symfony': '.',
     'symfony/var-dumper': 'src/Symfony/Component/VarDumper',
+    # Component forks published under the se7enxweb vendor; Synergy ships the
+    # same component, with every fix the fork carries.
+    'se7enxweb/symfony-cache': 'src/Symfony/Component/Cache',
+    'se7enxweb/symfony-error-handler': 'src/Symfony/Component/ErrorHandler',
+    'se7enxweb/symfony-mime': 'src/Symfony/Component/Mime',
 }
 
 # Requirements of replaced packages that upstream symfony/symfony does not put
