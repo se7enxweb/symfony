@@ -34,6 +34,24 @@ jobs:
       - name: Every package the tree ships and autoloads is replaced at self.version
         run: python3 .github/synergy-check-replace.py
 
+  session-handlers:
+    name: Session handlers declare create_sid() (PHP ${{ matrix.php }})
+    needs: validate
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.2', '8.6']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          ini-values: error_reporting=-1, display_errors=On
+          coverage: none
+      - name: Every session handler loads without a notice and creates its own session IDs
+        run: php .github/synergy-check-session-handlers.php
+
   tests:
     name: ${{ matrix.component }} (PHP ${{ matrix.php }})
     needs: validate
@@ -41,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.2', '8.3', '8.4', '8.5']
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
         component:
           - Component/HttpFoundation
           - Component/HttpKernel
