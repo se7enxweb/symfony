@@ -9,12 +9,17 @@ To get the diff between two versions, go to https://github.com/symfony/symfony/c
 
 ## 5.4.61 (se7enxweb/synergy, 2026-12-19)
 
+### FrameworkBundle
+ * Register the Monolog bridge's DebugProcessor (debug.log_processor) only when monolog/monolog is installed:
+   Synergy ships the bridge without requiring Monolog
+
 ### Synergy
  * se7enxweb/synergy replaces se7enxweb/symfony-cache, se7enxweb/symfony-error-handler and
    se7enxweb/symfony-mime at self.version, as 3.4 replaces se7enxweb/symfony-var-dumper: the shipped
    Cache, ErrorHandler and Mime components carry every fix of those forks, and a project requiring
    one of them next to Synergy no longer installs the component twice
  * The replace check maps the three fork names to the components that ship them
+ * CI boots a debug kernel with FrameworkBundle on an installation without Monolog
 
 ## 5.4.60 (se7enxweb/synergy, 2026-12-19)
 
