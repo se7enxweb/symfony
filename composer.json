@@ -39,6 +39,7 @@
     },
     "replace": {
         "se7enxweb/symfony": "self.version",
+        "se7enxweb/symfony-var-dumper": "self.version",
         "symfony/asset": "self.version",
         "symfony/browser-kit": "self.version",
         "symfony/cache": "self.version",
