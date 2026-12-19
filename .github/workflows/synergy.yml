@@ -68,6 +68,27 @@ jobs:
       - name: Run the component tests
         run: .github/synergy-component-tests.sh ${{ matrix.component }}
 
+  debug-kernel-without-monolog:
+    name: Debug kernel boots without Monolog (PHP ${{ matrix.php }})
+    needs: validate
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.6']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          ini-values: error_reporting=-1, display_errors=On
+          coverage: none
+          tools: composer:v2
+      - name: Install Synergy as an application does, without the development requirements (Monolog is one)
+        run: composer update --no-dev --no-interaction --no-progress
+      - name: A debug kernel with FrameworkBundle boots and registers no Monolog debug processor
+        run: php .github/synergy-check-debug-kernel-without-monolog.php
+
   synergy-install:
     name: Console boots with only se7enxweb/synergy installed (PHP ${{ matrix.php }})
     needs: validate
