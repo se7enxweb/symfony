@@ -65,3 +65,28 @@ jobs:
 
       - name: Run the component tests
         run: .github/synergy-component-tests.sh ${{ matrix.component }}
+
+  synergy-install:
+    name: Console boots with only se7enxweb/synergy installed (PHP ${{ matrix.php }})
+    needs: validate
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5', '8.6']
+    env:
+      SYMFONY_DEPRECATIONS_HELPER: disabled
+      COMPOSER_NO_AUDIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: intl, mbstring, pdo_sqlite, sqlite3, xml, dom, fileinfo
+          ini-values: memory_limit=-1, error_reporting=-1, display_errors=On
+          coverage: none
+          tools: composer:v2
+
+      - name: Run SynergyInstallTest
+        run: .github/synergy-component-tests.sh Bundle/FrameworkBundle Tests/Console/SynergyInstallTest.php
