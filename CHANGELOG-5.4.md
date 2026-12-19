@@ -15,6 +15,8 @@ published as se7enxweb/synergy, with the same Symfony\ namespaces.
 ### HttpFoundation
  * Declare create_sid() on AbstractSessionHandler, MarshallingSessionHandler, MigratingSessionHandler and
    SessionHandlerProxy, backported from 6.4: PHP 8.6 deprecates session handlers without create_sid() and validateId()
+ * AbstractSessionHandler::updateTimestamp() destroys empty sessions as write() does, backported from 6.4: with PHP 8.6
+   and lazy_write, PHP calls updateTimestamp() instead of write() for an emptied session
 
 ### Synergy
  * se7enxweb/synergy replaces symfony/symfony, every symfony/* component, bridge and bundle
