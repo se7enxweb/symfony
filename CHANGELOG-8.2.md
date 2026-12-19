@@ -7,6 +7,17 @@ in 8.2 minor versions.
 To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v8.2.0...v8.2.1
 
+## 8.2.4 (se7enxweb/synergy, 2026-12-19)
+
+Corrects 8.2.3, which did not replace two packages it ships: a project that required symfony/html-sanitizer or
+symfony/psr-http-message-bridge got the standalone copy installed next to Synergy, and the optimized autoloader
+reported "Ambiguous class resolution" for their classes.
+
+### Synergy
+ * se7enxweb/synergy replaces symfony/html-sanitizer and symfony/psr-http-message-bridge at self.version
+ * league/uri, which HtmlSanitizer requires, moves from require-dev to require
+ * CI checks that every package the tree ships and autoloads is replaced at self.version
+
 ## 8.2.3 (se7enxweb/synergy, 2026-12-19)
 
 The first 7x Synergy release of the 8.2 line: Symfony 8.2 up to upstream's 8.2.2 and its fixes since, published as
