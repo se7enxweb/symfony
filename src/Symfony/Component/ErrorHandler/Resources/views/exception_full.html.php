@@ -34,7 +34,7 @@
                     <div class="logo"><?= $this->include('assets/images/symfony-logo.svg'); ?> <span>Symfony Exception</span></div>
 
                     <div class="help-link">
-                        <a href="https://symfony.com/doc/<?= preg_match('/^v?(\d+\.\d+)/', \Composer\InstalledVersions::getPrettyVersion('symfony/http-kernel') ?? \Composer\InstalledVersions::getPrettyVersion('symfony/symfony'), $m) ? $m[1] : 'current'; ?>/index.html" rel="noreferrer noopener" target="_blank">
+                        <a href="https://symfony.com/doc/<?= preg_match('/^v?(\d+\.\d+)/', \Composer\InstalledVersions::getPrettyVersion('symfony/http-kernel') ?? \Composer\InstalledVersions::getPrettyVersion('symfony/symfony') ?? (\Composer\InstalledVersions::isInstalled('se7enxweb/synergy') ? \Composer\InstalledVersions::getPrettyVersion('se7enxweb/synergy') : null) ?? '', $m) ? $m[1] : 'current'; ?>/index.html" rel="noreferrer noopener" target="_blank">
                             <?= $this->include('assets/images/icon-book.svg'); ?> Docs
                         </a>
                     </div>

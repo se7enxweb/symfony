@@ -391,6 +391,10 @@ final class HarFile
             $version = InstalledVersions::getPrettyVersion('symfony/symfony');
         }
 
+        if (null === $version && InstalledVersions::isInstalled('se7enxweb/synergy')) {
+            $version = InstalledVersions::getPrettyVersion('se7enxweb/synergy');
+        }
+
         return $version ?? 'unknown';
     }
 }
