@@ -7,6 +7,12 @@ in 3.4 minor versions.
 To get the diff for a specific change, go to https://github.com/se7enxweb/synergy/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/se7enxweb/synergy/compare/v3.4.0...v3.4.1
 
+* 3.4.62 (se7enxweb/synergy, 2026-12-19)
+
+ se7enxweb/synergy also replaces se7enxweb/symfony-var-dumper, the name src/Symfony/Component/VarDumper carries,
+ at self.version; 3.4.61 replaced the component only under its upstream name symfony/var-dumper. CI checks that
+ every package the tree ships and autoloads is replaced. There are no code changes in this release.
+
 * 3.4.61 (se7enxweb/synergy)
 
  The fork is now named 7x Synergy, the PHP Framework maintained by 7x to continue the tradition of excellence.
