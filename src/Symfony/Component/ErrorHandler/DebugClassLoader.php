@@ -479,7 +479,7 @@ class DebugClassLoader
                     if (!strncmp($vendor, str_replace('_', '\\', $use), $vendorLen)
                         && str_starts_with($className, 'Symfony\\')
                         && (!class_exists(InstalledVersions::class)
-                            || 'symfony/symfony' !== InstalledVersions::getRootPackage()['name'])
+                            || !\in_array(InstalledVersions::getRootPackage()['name'], ['symfony/symfony', 'se7enxweb/synergy'], true))
                     ) {
                         // skip "same vendor" @method deprecations for Symfony\* classes unless symfony/symfony is being tested
                         continue;
