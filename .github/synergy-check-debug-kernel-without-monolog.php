@@ -7,8 +7,9 @@
  * DebugProcessor (debug.log_processor) when Monolog is missing: DebugProcessor
  * implements Monolog\ResettableInterface, and loading it without Monolog
  * fails with 'Interface "Monolog\ResettableInterface" not found'.
- * Run after "composer update --no-dev" in the root of the checkout.
- * Usage: php .github/synergy-check-debug-kernel-without-monolog.php
+ * Run it with the directory of an application that requires only
+ * se7enxweb/synergy (CI installs one from this checkout).
+ * Usage: php .github/synergy-check-debug-kernel-without-monolog.php <app-dir>
  */
 
 use Symfony\Bundle\FrameworkBundle\FrameworkBundle;
@@ -18,11 +19,14 @@ use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\HttpKernel\Kernel;
 
-$root = dirname(__DIR__);
-require $root.'/vendor/autoload.php';
+if (!isset($argv[1]) || !is_file($argv[1].'/vendor/autoload.php')) {
+    fwrite(\STDERR, "Usage: php .github/synergy-check-debug-kernel-without-monolog.php <app-dir>\n");
+    exit(2);
+}
+require $argv[1].'/vendor/autoload.php';
 
 if (class_exists('Monolog\\Logger') || interface_exists('Monolog\\ResettableInterface')) {
-    fwrite(\STDERR, "FAIL: monolog/monolog is installed; run composer update --no-dev first\n");
+    fwrite(\STDERR, "FAIL: monolog/monolog is installed in the application\n");
     exit(1);
 }
 
