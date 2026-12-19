@@ -7,6 +7,16 @@ in 7.4 minor versions.
 To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v7.4.0...v7.4.1
 
+## 7.4.29 (se7enxweb/synergy, 2026-12-19)
+
+### FrameworkBundle
+ * Register the Monolog bridge's DebugProcessor (debug.log_processor) only when monolog/monolog is installed:
+   Synergy ships the bridge without requiring Monolog, and a debug kernel without Monolog failed with
+   'Interface "Monolog\ResettableInterface" not found'
+
+### Synergy
+ * CI boots a debug kernel with FrameworkBundle on an installation without Monolog
+
 ## 7.4.28 (se7enxweb/synergy, 2026-12-19)
 
 The first 7x Synergy release of the 7.4 line: Symfony 7.4 up to upstream's 7.4.27 and the fixes on the 7.4 branch since,
