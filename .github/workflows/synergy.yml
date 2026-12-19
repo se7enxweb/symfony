@@ -31,6 +31,8 @@ jobs:
           test "$(jq -r .name composer.json)" = se7enxweb/synergy
           test "$(jq -r '.replace["se7enxweb/symfony"]' composer.json)" = self.version
           test "$(jq -r '.replace["symfony/symfony"]' composer.json)" != null
+      - name: Every package the tree ships and autoloads is replaced at self.version
+        run: python3 .github/synergy-check-replace.py
 
   tests:
     name: ${{ matrix.component }} (PHP ${{ matrix.php }})
