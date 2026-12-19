@@ -7,6 +7,21 @@ in 5.4 minor versions.
 To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v5.4.0...v5.4.1
 
+## 5.4.60 (se7enxweb/synergy, 2026-12-19)
+
+The first 7x Synergy release of the 5.4 line: Symfony 5.4 up to upstream's 5.4.59 and the fixes on the 5.4 branch since,
+published as se7enxweb/synergy, with the same Symfony\ namespaces.
+
+### HttpFoundation
+ * Declare create_sid() on AbstractSessionHandler, MarshallingSessionHandler, MigratingSessionHandler and
+   SessionHandlerProxy, backported from 6.4: PHP 8.6 deprecates session handlers without create_sid() and validateId()
+
+### Synergy
+ * se7enxweb/synergy replaces symfony/symfony, every symfony/* component, bridge and bundle
+   of the line and se7enxweb/symfony at self.version
+ * CI checks that every package the tree ships and autoloads is replaced at self.version
+ * CI runs the component tests on PHP 8.6 and checks the session handlers on PHP 7.2 and 8.6
+
 ## 5.4.59 (2026-12-16)
 
 ### BrowserKit
