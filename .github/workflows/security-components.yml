@@ -53,3 +53,11 @@ jobs:
 
       - name: Run the component tests
         run: .github/component-tests.sh ${{ matrix.component }}
+
+  replace:
+    name: Every package the tree ships and autoloads is replaced
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every package the tree ships and autoloads is replaced at self.version
+        run: python3 .github/synergy-check-replace.py
