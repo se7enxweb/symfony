@@ -13,6 +13,7 @@ namespace Symfony\Component\HttpFoundation\Tests\Session\Storage\Handler;
 
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Session\Storage\Handler\MigratingSessionHandler;
+use Symfony\Component\HttpFoundation\Tests\Fixtures\BareSessionHandler;
 
 class MigratingSessionHandlerTest extends TestCase
 {
@@ -22,8 +23,8 @@ class MigratingSessionHandlerTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->currentHandler = $this->createMock(\SessionHandlerInterface::class);
-        $this->writeOnlyHandler = $this->createMock(\SessionHandlerInterface::class);
+        $this->currentHandler = $this->createMock(BareSessionHandler::class);
+        $this->writeOnlyHandler = $this->createMock(BareSessionHandler::class);
 
         $this->dualHandler = new MigratingSessionHandler($this->currentHandler, $this->writeOnlyHandler);
     }

@@ -92,6 +92,19 @@ class SessionHandlerProxy extends AbstractProxy implements \SessionHandlerInterf
     }
 
     /**
+     * @return string
+     */
+    #[\ReturnTypeWillChange]
+    public function create_sid()
+    {
+        if (false === $sessionId = session_create_id()) {
+            throw new \RuntimeException('Unable to create a session ID.');
+        }
+
+        return $sessionId;
+    }
+
+    /**
      * @return bool
      */
     #[\ReturnTypeWillChange]
