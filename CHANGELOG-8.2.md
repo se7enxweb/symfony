@@ -7,6 +7,18 @@ in 8.2 minor versions.
 To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v8.2.0...v8.2.1
 
+## 8.2.3 (se7enxweb/synergy, 2026-12-19)
+
+The first 7x Synergy release of the 8.2 line: Symfony 8.2 up to upstream's 8.2.2 and its fixes since, published as
+se7enxweb/synergy. It replaces symfony/symfony, every symfony/* component of the line and se7enxweb/symfony at
+self.version, with the same Symfony\ namespaces.
+
+### Synergy
+ * Version and package lookups fall back to se7enxweb/synergy, so bin/console, the about command, the config
+   collector, the error page, the HAR writer and the MongoDB stores work when only Synergy is installed
+ * The symfony/symfony guard of FrameworkExtension leaves Synergy installs alone
+ * SynergyInstallTest boots the console Application with only se7enxweb/synergy installed
+
 ## 8.2.2 (2026-12-16)
 
 ### Asset
