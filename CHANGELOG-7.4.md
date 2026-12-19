@@ -7,6 +7,17 @@ in 7.4 minor versions.
 To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v7.4.0...v7.4.1
 
+## 7.4.28 (se7enxweb/synergy, 2026-12-19)
+
+The first 7x Synergy release of the 7.4 line: Symfony 7.4 up to upstream's 7.4.27 and the fixes on the 7.4 branch since,
+published as se7enxweb/synergy, with the same Symfony\ namespaces.
+
+### Synergy
+ * se7enxweb/synergy replaces symfony/symfony, every symfony/* component, bridge and bundle
+   of the line and se7enxweb/symfony at self.version, now including symfony/html-sanitizer and symfony/psr-http-message-bridge
+ * league/uri and masterminds/html5, which HtmlSanitizer requires, move from require-dev to require
+ * CI checks that every package the tree ships and autoloads is replaced at self.version
+
 ## 7.4.27 (2026-12-16)
 
 ### Asset
