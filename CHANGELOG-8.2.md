@@ -7,6 +7,16 @@ in 8.2 minor versions.
 To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v8.2.0...v8.2.1
 
+## 8.2.5 (se7enxweb/synergy, 2026-12-19)
+
+### FrameworkBundle
+ * Register the Monolog bridge's DebugProcessor (debug.log_processor) only when monolog/monolog is installed:
+   Synergy ships the bridge without requiring Monolog, and a debug kernel without Monolog failed with
+   'Interface "Monolog\ResettableInterface" not found'
+
+### Synergy
+ * CI boots a debug kernel with FrameworkBundle on an installation without Monolog
+
 ## 8.2.4 (se7enxweb/synergy, 2026-12-19)
 
 Corrects 8.2.3, which did not replace two packages it ships: a project that required symfony/html-sanitizer or
