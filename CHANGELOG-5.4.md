@@ -7,6 +7,15 @@ in 5.4 minor versions.
 To get the diff for a specific change, go to https://github.com/symfony/symfony/commit/XXX where XXX is the change hash
 To get the diff between two versions, go to https://github.com/symfony/symfony/compare/v5.4.0...v5.4.1
 
+## 5.4.61 (se7enxweb/synergy, 2026-12-19)
+
+### Synergy
+ * se7enxweb/synergy replaces se7enxweb/symfony-cache, se7enxweb/symfony-error-handler and
+   se7enxweb/symfony-mime at self.version, as 3.4 replaces se7enxweb/symfony-var-dumper: the shipped
+   Cache, ErrorHandler and Mime components carry every fix of those forks, and a project requiring
+   one of them next to Synergy no longer installs the component twice
+ * The replace check maps the three fork names to the components that ship them
+
 ## 5.4.60 (se7enxweb/synergy, 2026-12-19)
 
 The first 7x Synergy release of the 5.4 line: Symfony 5.4 up to upstream's 5.4.59 and the fixes on the 5.4 branch since,
