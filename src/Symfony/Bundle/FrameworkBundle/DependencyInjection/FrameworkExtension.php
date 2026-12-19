@@ -238,7 +238,7 @@ class FrameworkExtension extends Extension
     {
         $loader = new PhpFileLoader($container, new FileLocator(\dirname(__DIR__).'/Resources/config'));
 
-        if (class_exists(InstalledVersions::class) && InstalledVersions::isInstalled('symfony/symfony') && 'symfony/symfony' !== (InstalledVersions::getRootPackage()['name'] ?? '')) {
+        if (class_exists(InstalledVersions::class) && InstalledVersions::isInstalled('symfony/symfony') && !InstalledVersions::isInstalled('se7enxweb/synergy') && 'symfony/symfony' !== (InstalledVersions::getRootPackage()['name'] ?? '')) {
             throw new \LogicException('Requiring the "symfony/symfony" package is unsupported; replace it with standalone components instead.');
         }
 
