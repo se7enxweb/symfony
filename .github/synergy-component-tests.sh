@@ -10,6 +10,8 @@
 set -euo pipefail
 
 component="$1"
+shift
+# Further arguments are test paths inside the component (default: the whole suite).
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dir="$root/src/Symfony/$component"
 work="${RUNNER_TEMP:-$root/.ci}"
@@ -57,7 +59,7 @@ export SYMFONY_DEPRECATIONS_HELPER=disabled
 
 junit="$work/junit-${component//\//-}.xml"
 status=0
-"$bridge_dir/vendor/bin/simple-phpunit" --colors=never --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group integration --exclude-group transient --log-junit "$junit" || status=$?
+"$bridge_dir/vendor/bin/simple-phpunit" --colors=never --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group integration --exclude-group transient --log-junit "$junit" "$@" || status=$?
 if [ "$status" -eq 0 ]; then
     exit 0
 fi
