@@ -1049,7 +1049,8 @@ class FrameworkExtension extends Extension
             $container->setParameter('debug.error_handler.throw_at', 0);
         }
 
-        if ($debug && class_exists(DebugProcessor::class)) {
+        // Synergy ships the Monolog bridge without monolog/monolog: register the processor only when Monolog is installed
+        if ($debug && interface_exists(\Monolog\ResettableInterface::class) && class_exists(DebugProcessor::class)) {
             $definition = new Definition(DebugProcessor::class);
             $definition->setPublic(false);
             $definition->addArgument(new Reference('request_stack'));
