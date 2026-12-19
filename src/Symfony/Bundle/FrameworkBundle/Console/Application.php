@@ -37,7 +37,7 @@ class Application extends BaseApplication
     public function __construct(
         private KernelInterface $kernel,
     ) {
-        parent::__construct('Symfony', class_exists(InstalledVersions::class) ? InstalledVersions::getPrettyVersion('symfony/http-kernel') ?? InstalledVersions::getPrettyVersion('symfony/symfony') : Kernel::MAJOR_VERSION.'.'.Kernel::MINOR_VERSION);
+        parent::__construct('Symfony', class_exists(InstalledVersions::class) ? InstalledVersions::getPrettyVersion('symfony/http-kernel') ?? InstalledVersions::getPrettyVersion('symfony/symfony') ?? (InstalledVersions::isInstalled('se7enxweb/synergy') ? InstalledVersions::getPrettyVersion('se7enxweb/synergy') : null) ?? Kernel::VERSION : Kernel::MAJOR_VERSION.'.'.Kernel::MINOR_VERSION);
 
         $inputDefinition = $this->getDefinition();
         $inputDefinition->addOption(new InputOption('--env', '-e', InputOption::VALUE_REQUIRED, 'The Environment name.', $kernel->getEnvironment()));
