@@ -138,6 +138,13 @@ class TestSessionListenerTest extends TestCase
 
         $response = $this->filterResponse(new Request(), HttpKernelInterface::MAIN_REQUEST, $response);
 
+        // the new cookie carries the session cookie parameters of PHP, and PHP 8.6 defaults to httponly and samesite=lax
+        $params = session_get_cookie_params() + ['samesite' => null];
+        $suffix = ($params['httponly'] ? '; httponly' : '').($params['samesite'] ? '; samesite='.strtolower($params['samesite']) : '');
+        $expected = array_map(function ($cookie) use ($suffix) {
+            return 'MOCKSESSID=456; path=/' === $cookie ? $cookie.$suffix : $cookie;
+        }, $expected);
+
         $this->assertSame($expected, $response->headers->all()['set-cookie']);
     }
 
